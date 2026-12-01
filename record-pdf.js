@@ -136,14 +136,15 @@ function statsPage(doc, o){
 
 /* ---------- one page per attempt: NREMT sheet ---------- */
 function sheetBody(sheet, sh){
-  const marks = sh.marks || {}, notes = sh.itemNotes || {};
+  const marks = sh.marks || {}, notes = sh.itemNotes || {}, at = sh.markAt || {};
+  const tm = k => at[k]!=null ? ` (${dur(at[k])})` : "";
   const K = window.SheetKit, rows = [];
   sheet.rows.forEach((r,i)=>{
     if(r.h){ rows.push({kind:"h", cells:[{content:clean(r.h.toUpperCase()), colSpan:3}]}); return; }
     if(r.note){ rows.push({kind:"note", cells:[{content:"NOTE: "+clean(r.note), colSpan:3}]}); return; }
-    let t = clean(r.t);
-    if(r.subs) t += "\n" + r.subs.map((s,j)=>`${marks["r"+i+"."+j]?"[X]":"[  ]"} ${clean(s)}`).join("    ");
-    if(r.choose) t += "\n" + r.opts.map(op=>`${marks["r"+i+"."+op]?"[X]":"[  ]"} ${clean(op)}`).join("    ");
+    let t = clean(r.t) + (r.p && marks["r"+i] ? tm("r"+i) : "");
+    if(r.subs) t += "\n" + r.subs.map((s,j)=>`${marks["r"+i+"."+j]?"[X]":"[  ]"} ${clean(s)}${marks["r"+i+"."+j]? tm("r"+i+"."+j) : ""}`).join("    ");
+    if(r.choose) t += "\n" + r.opts.map(op=>`${marks["r"+i+"."+op]?"[X]":"[  ]"} ${clean(op)}${marks["r"+i+"."+op]? tm("r"+i+"."+op) : ""}`).join("    ");
     if(notes[i]) t += "\nExaminer note: " + clean(notes[i]);
     rows.push({kind: K.rowScore(r,i,marks) < K.rowMax(r) ? "miss" : "step", cells:[t, String(K.rowMax(r)), String(K.rowScore(r,i,marks))]});
   });
@@ -202,6 +203,8 @@ function drawSheet(doc, sheet, sh, a, o, fs){
   doc.text(`Result: ${a.result==="P"?"PASS":"FAIL"}`, M, y);
   doc.setTextColor(0); doc.setFont("helvetica","normal"); doc.setFontSize(fs-0.5);
   if(sh.approvedAt) doc.text(`Approved ${new Date(sh.approvedAt).toLocaleString()}`, M + 110, y);
+  doc.setFontSize(6.5); doc.setTextColor(90);
+  if(Object.keys(sh.markAt||{}).length) { doc.setFontSize(6.5); doc.setTextColor(90); doc.text("Times in brackets: when the examiner checked the step, on the test clock.", M, H - 27); }
   doc.setFontSize(6.5); doc.setTextColor(90);
   doc.text(`${sheet.code} · Form content © National Registry of Emergency Medical Technicians, Inc., Columbus, OH. Reproduced for non-commercial educational use.`, M, H - 18);
   doc.setTextColor(0);

@@ -122,6 +122,18 @@ details summary{cursor:pointer;margin-bottom:6px}
 .modal-bg[hidden]{display:none}
 .modal{background:var(--card);border-radius:16px 16px 0 0;max-width:760px;width:100%;padding:18px;display:grid;gap:12px;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
 [hidden]{display:none !important}
+.scr{background:#fff7e0;border:1px solid #f0d58a;border-left:4px solid #e0a800;border-radius:8px;padding:6px 10px;font-size:14px;line-height:1.35;margin:4px 0 2px;color:#3b2f00}
+.inote-scr{background:#fdecec;border-color:#f3b4b4;border-left-color:var(--fail);color:#5a1010}
+.prompt.dispatch{margin-top:8px}
+.at{display:inline-block;font-size:11px;font-weight:700;color:var(--accent);background:var(--accent-soft);border-radius:6px;padding:0 5px;margin-left:6px;vertical-align:1px}
+.fbtn{flex:none;border:1px solid var(--line);background:var(--card);border-radius:8px;min-width:40px;min-height:40px;font-size:16px;color:var(--muted)}
+.fbtn.on{background:#fff1d6;border-color:#e0a800;color:#a46a00}
+.flagged > .irow .item, .group.flagged{box-shadow:inset 4px 0 0 #e0a800}
+.flagcard{border:2px solid #e0a800}
+.flagrow{display:flex;gap:8px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:6px}
+.tags{display:flex;flex-wrap:wrap;gap:8px}
+.tag{border:1.5px solid var(--line);background:var(--card);border-radius:999px;padding:9px 14px;font-weight:600;min-height:44px}
+.tag.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .chatbtn{position:relative;flex:none;border:1.5px solid var(--accent);background:var(--accent-soft);color:var(--accent);border-radius:9px;padding:6px 12px;font-weight:700;min-height:38px}
 .cbadge{position:absolute;top:-7px;right:-7px;min-width:20px;height:20px;line-height:20px;border-radius:10px;background:var(--fail);color:#fff;font-size:12px;padding:0 5px}
 .chatv{position:fixed;inset:0;z-index:25;background:var(--paper);display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;padding-top:env(safe-area-inset-top)}
@@ -349,6 +361,19 @@ function pushStatus(phase){
     startedAt: form.tStart || null, endedAt: form.tEnd || null, pausedAt: form.pausedAt || null, pausedMs: pausedMs(Object.assign({}, form, {pausedAt:null})), at: new Date().toISOString()}).catch(()=>{});
 }
 function sheet(){ return stationDoc && stationDoc.skillId ? SKILL_SHEETS[stationDoc.skillId] : null; }
+/* The scenario in use: the instructor's own pick on this device, otherwise the one the lead instructor set for this station. */
+function scen(){
+  const d = stationDoc, list = (d && d.scenarios) || [];
+  const id = form && form.scenarioId !== undefined ? form.scenarioId : (d && d.scenarioId);
+  return list.find(x=>x.id===id) || null;
+}
+function scenPicker(locked){
+  const list = stationDoc.scenarios || []; if(!list.length) return "";
+  const cur = scen();
+  return `<select class="txt" id="scenPick" ${locked?"disabled":""} aria-label="Scenario"><option value="">${cur? "No scenario" : "Choose a scenario…"}</option>${list.map(x=>`<option value="${esc(x.id)}" ${cur&&cur.id===x.id?"selected":""}>${esc(x.name)}</option>`).join("")}</select>`;
+}
+function lines(t){ return esc(t).replace(/\n/g, "<br>"); }
+let hideScript = !!store("hideScript");
 
 /* ---------- rendering ---------- */
 function render(){
@@ -376,6 +401,7 @@ function render(){
   const submittedPending = sub && sub.status==="pending";
   const returned = sub && sub.status==="returned";
   const locked = submittedPending;
+  { const x = scen(); if(x && !form.scenario){ form.scenario = x.name; saveDraft(); } }
   const promptHtml = d.prompt ? `<div class="prompt">${esc(d.prompt)}</div>` : `<div class="muted">No candidate prompt has been added for this skill yet. The lead instructor can add one in Setup.</div>`;
   if(!form.tStart && !sub){
     $("bar").hidden = true;
@@ -384,7 +410,10 @@ function render(){
         <div class="big">${esc(stu.name)}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">${stu.attemptNo>1?`<span class="chip re">Retest · attempt ${stu.attemptNo} of 3</span>`:`<span class="chip">1st attempt</span>`}${stu.assistantName?`<span class="chip">Assistant: ${esc(stu.assistantName)}</span>`:""}</div>
         <div class="muted">Call the candidate to the testing area.</div></div>
+      ${(d.scenarios||[]).length? `<div class="card"><h3>Scenario</h3>${scenPicker(false)}
+        ${scen()? `${scen().supplies? `<div class="muted"><b>Supplies:</b> ${esc(scen().supplies)}</div>`:""}${scen().notes? `<div class="scr inote-scr"><b>Instructor only:</b> ${lines(scen().notes)}</div>`:""}` : `<div class="muted">${d.scenarioId===undefined||!d.scenarioId? "Pick the scenario you'll run. Its script shows next to each step." : ""}</div>`}</div>` : ""}
       <div class="card"><h3>Read to the candidate</h3>${promptHtml}
+        ${scen() && scen().read? `<div class="prompt dispatch"><b>Scenario:</b> ${lines(scen().read)}</div>` : ""}
         ${sh.timeLimitMin?`<div class="muted">Time limit: ${sh.timeLimitMin} minutes from Start.</div>`:""}
         <button class="btn start" id="startTest">Start test</button>
         <div class="muted center">Tap Start when the candidate is ready. The clock starts now.</div></div>${giveHtml(false)}`;
@@ -402,8 +431,8 @@ function render(){
       <details${ended?"":" open"}><summary class="muted">Candidate prompt</summary>${promptHtml}</details></div>`;
   const head = clockCard + `<div class="card">
       <div class="row" style="display:flex;gap:6px;flex-wrap:wrap">${stu.attemptNo>1?`<span class="chip re">Retest · attempt ${stu.attemptNo} of 3</span>`:`<span class="chip">1st attempt</span>`}${stu.assistantName?`<span class="chip">Assistant: ${esc(stu.assistantName)}</span>`:""}${sh.timeLimitMin?`<span class="chip">Time limit ${sh.timeLimitMin} min</span>`:""}</div>
-      ${sh.scenario? `<label class="muted" for="scen">Scenario #</label><input class="txt" id="scen" value="${esc(form.scenario)}" ${locked?"disabled":""} inputmode="numeric" style="max-width:160px">`:""}
-    </div>`;
+      ${sh.scenario && !(d.scenarios||[]).length? `<label class="muted" for="scen">Scenario #</label><input class="txt" id="scen" value="${esc(form.scenario)}" ${locked?"disabled":""} style="max-width:200px">`:""}
+    </div>${scenCard(locked)}`;
   const status = submittedPending ? `<div class="ok">Submitted. Waiting for the lead instructor to approve. You can't change it unless they send it back.</div>`
     : returned ? `<div class="bad">Sent back by the lead instructor: “${esc(sub.returnNote||"")}”. Make your changes and submit again.</div>` : "";
   const rows = sh.rows.map((r,i)=>{
@@ -411,16 +440,18 @@ function render(){
     if(r.note) return `<div class="note">${esc(r.note)}</div>`;
     const n = (form.itemNotes||{})[i];
     const noteChip = n ? `<button class="inote" data-note="${i}" ${locked?"disabled":""}><b>Note:</b> ${esc(n)}</button>` : "";
-    const noteBtn = n ? "" : `<button class="nbtn" data-note="${i}" ${locked?"disabled":""} aria-label="Add a note to this step">+ Note</button>`;
-    if(r.p){ const on = !!form.marks["r"+i]; return `<div><div class="irow"><button class="item ${on?"on":""}" data-k="r${i}" ${locked?"disabled":""}><span class="box">${on?"✓":""}</span><span>${esc(r.t)}</span><span class="pt">${on?r.p:0}/${r.p}</span></button>${noteBtn}</div>${noteChip}</div>`; }
+    const flagged = !!(form.flags||{})[i];
+    const noteBtn = (n ? "" : `<button class="nbtn" data-note="${i}" ${locked?"disabled":""} aria-label="Add a note to this step">+ Note</button>`) +
+      `<button class="fbtn ${flagged?"on":""}" data-flag="${i}" ${locked?"disabled":""} aria-label="${flagged? "Remove flag" : "Flag this step to write a note later"}" title="Flag to come back to">⚑</button>`;
+    if(r.p){ const on = !!form.marks["r"+i]; return `<div class="${flagged?"flagged":""}"><div class="irow"><button class="item ${on?"on":""}" data-k="r${i}" ${locked?"disabled":""}><span class="box">${on?"✓":""}</span><span>${esc(r.t)}${on&&atTxt("r"+i)? `<span class="at">${atTxt("r"+i)}</span>` : ""}</span><span class="pt">${on?r.p:0}/${r.p}</span></button>${noteBtn}</div>${scrBox(i)}${noteChip}</div>`; }
     const got = SheetKit.rowScore(r,i,form.marks), max = SheetKit.rowMax(r);
     const opts = r.subs ? r.subs.map((t,j)=>({k:"r"+i+"."+j, t})) : r.opts.map(o=>({k:"r"+i+"."+o, t:o}));
-    return `<div class="group"><div class="gt"><span>${esc(r.t)}${r.choose?` <span class="muted">(up to ${r.choose})</span>`:""}</span><span class="pt">${got}/${max}</span>${noteBtn.replace('class="nbtn"','class="nbtn" style="min-height:32px"')}</div>
-      <div class="subs">${opts.map(o=>`<button class="sub ${form.marks[o.k]?"on":""}" data-k="${esc(o.k)}" ${locked?"disabled":""}>${esc(o.t)}</button>`).join("")}</div>${noteChip}</div>`;
+    return `<div class="group ${flagged?"flagged":""}"><div class="gt"><span>${esc(r.t)}${r.choose?` <span class="muted">(up to ${r.choose})</span>`:""}</span><span class="pt">${got}/${max}</span>${noteBtn.replace('class="nbtn"','class="nbtn" style="min-height:32px"')}</div>
+      ${scrBox(i)}<div class="subs">${opts.map(o=>`<button class="sub ${form.marks[o.k]?"on":""}" data-k="${esc(o.k)}" ${locked?"disabled":""}>${esc(o.t)}${form.marks[o.k]&&atTxt(o.k)? `<span class="at">${atTxt(o.k)}</span>` : ""}</button>`).join("")}</div>${noteChip}</div>`;
   }).join("");
   const crit = sh.critical.map((c,i)=>{ const on = form.critical.includes(i); return `<button class="crit ${on?"on":""}" data-c="${i}" ${locked?"disabled":""}><span class="box">${on?"✕":""}</span><span>${esc(c)}</span></button>`; }).join("");
   const critOn = form.critical.length>0;
-  $("app").innerHTML = head + status + `<div class="card" style="gap:8px">${rows}</div>
+  $("app").innerHTML = head + status + (form.tEnd ? flaggedCard(locked) : "") + `<div class="card" style="gap:8px">${rows}</div>
     <div class="card" style="gap:8px"><h3>Critical criteria</h3>${crit}
       ${critOn? `<label class="muted" for="critNotes"><b style="color:var(--fail)">Required:</b> document your rationale for each checked item</label><textarea class="txt" id="critNotes" ${locked?"disabled":""}>${esc(form.criticalNotes)}</textarea>`:""}</div>
     <div class="card"><h3>Notes</h3><textarea class="txt" id="notes" placeholder="Anything you want on the record" ${locked?"disabled":""}>${esc(form.notes)}</textarea></div>
@@ -437,6 +468,24 @@ function render(){
   $("bSubmit").textContent = locked ? "Submitted" : returned ? "Resubmit sheet" : "Submit sheet";
   tick();
 }
+function scenCard(locked){
+  const d = stationDoc; if(!(d.scenarios||[]).length) return "";
+  const x = scen();
+  return `<div class="card scencard"><div style="display:flex;gap:8px;align-items:center"><h3 style="flex:1">Scenario</h3>
+      ${x? `<button class="btn small" id="scrToggle" style="min-height:36px;padding:6px 12px">${hideScript? "Show script" : "Hide script"}</button>` : ""}</div>
+    ${scenPicker(locked)}
+    ${x && !hideScript? `<details ${form.tEnd? "" : "open"}><summary class="muted">Dispatch${x.notes? " & instructor notes" : ""}</summary>${x.read? `<div class="scr">${lines(x.read)}</div>`:""}${x.notes? `<div class="scr inote-scr"><b>Instructor only:</b> ${lines(x.notes)}</div>`:""}</details>` : ""}
+    ${x && hideScript? `<div class="muted">Script hidden. Tap Show script to see it next to each step.</div>` : ""}</div>`;
+}
+function scrBox(i){ const x = scen(); if(!x || hideScript) return ""; const t = (x.lines||{})[i]; return t ? `<div class="scr">${lines(t)}</div>` : ""; }
+function atTxt(k){ const ms = (form.markAt||{})[k]; return ms!=null ? durText(ms) : ""; }
+function flaggedCard(locked){
+  const sh = sheet(), fl = Object.keys(form.flags||{}).filter(i=>form.flags[i]).map(Number).sort((a,b)=>a-b);
+  if(!fl.length) return "";
+  return `<div class="card flagcard"><h3>⚑ Flagged steps${form.tEnd? " · add your notes now" : ""}</h3>
+    ${fl.map(i=>{ const n = (form.itemNotes||{})[i]; return `<div class="flagrow"><div><b>${esc(sh.rows[i].t)}</b>${n? `<div class="muted">Note: ${esc(n)}</div>` : ""}</div>
+      <div style="display:flex;gap:6px;flex:none"><button class="btn small" data-note="${i}" ${locked?"disabled":""}>${n? "Edit note" : "Add note"}</button><button class="btn small" data-flag="${i}" ${locked?"disabled":""} aria-label="Remove flag">Unflag</button></div></div>`; }).join("")}</div>`;
+}
 function switchLink(){ return `<p class="center"><button class="btn" id="switchCode" style="min-height:40px;padding:8px 14px">Use a different code</button></p>`; }
 
 /* ---------- input ---------- */
@@ -449,13 +498,17 @@ document.addEventListener("click", e=>{
   const sh = sheet();
   if(t.id==="tPause"){ if(form.pausedAt){ closePause(); saveDraft(); pushStatus("running"); render(); } else askPause(); return; }
   if(t.dataset.note!=null){ editNote(Number(t.dataset.note)); return; }
+  if(t.dataset.flag!=null){ const i = t.dataset.flag; form.flags = Object.assign({}, form.flags); if(form.flags[i]) delete form.flags[i]; else { form.flags[i] = true; miniToast("Flagged. Add the note after you end the test."); } saveDraft(); render(); return; }
+  if(t.id==="scrToggle"){ hideScript = !hideScript; store("hideScript", hideScript || null); render(); return; }
   if(t.dataset.k){
     const k = t.dataset.k;
     const ri = Number(k.slice(1).split(".")[0]), r = sh.rows[ri];
-    if(form.marks[k]) delete form.marks[k];
+    form.markAt = Object.assign({}, form.markAt);
+    if(form.marks[k]){ delete form.marks[k]; delete form.markAt[k]; }
     else {
       if(r && r.choose){ const n = r.opts.filter(o=>form.marks["r"+ri+"."+o]).length; if(n>=r.choose){ flash(`Up to ${r.choose} body systems count for points.`); return; } }
       form.marks[k] = true;
+      if(form.tStart && !form.tEnd) form.markAt[k] = activeTestMs(form);   // when it was checked, on the test clock
     }
     saveDraft(); render(); return;
   }
@@ -468,6 +521,14 @@ document.addEventListener("input", e=>{
   if(e.target.id==="critNotes") form.criticalNotes = e.target.value;
   if(e.target.id==="scen") form.scenario = e.target.value;
   saveDraft();
+});
+document.addEventListener("change", e=>{
+  if(!form || e.target.id!=="scenPick") return;
+  const prev = scen();
+  form.scenarioId = e.target.value;
+  const x = scen();
+  if(!form.scenario || (prev && form.scenario===prev.name)) form.scenario = x ? x.name : "";
+  saveDraft(); render();
 });
 $("bSubmit").onclick = ()=>{
   const sh = sheet(); if(!form || !sh) return;
@@ -492,6 +553,7 @@ async function submit(){
     sendId: stu.sendId, attemptNo: stu.attemptNo, assistantName: stu.assistantName || null,
     marks: form.marks, critical: form.critical, criticalNotes: form.criticalNotes || "", notes: form.notes || "", scenario: form.scenario || "",
     points: SheetKit.sheetScore(sh, form.marks), result: form.result, startedAt: form.tStart || stu.startedAt || null, endedAt: form.tEnd || new Date().toISOString(), calledAt: stu.startedAt || null, pauses: form.pauses || [], pausedMs: pausedMs(form), activeMs: activeTestMs(form), itemNotes: form.itemNotes || {},
+    markAt: form.markAt || {}, scenarioId: (scen()||{}).id || null,
     submittedAt: new Date().toISOString(), status: "pending"};
   try{
     if(sub && sub.status==="returned"){ await db.collection("submissions").doc(sub.id).set(Object.assign({}, body, {returnNote: sub.returnNote||"", resubmitted: true})); }
@@ -580,13 +642,21 @@ function askPause(){
 function editNote(i){
   const sh = sheet(), r = sh.rows[i]; if(!r) return;
   const cur = (form.itemNotes||{})[i] || "";
+  const tags = stationDoc.noteTags || [];
+  const has = t => cur.split(" · ").includes(t);
   openSheet(`<h2>Note</h2><div class="muted">${esc(r.t)}</div>
+    ${tags.length? `<div class="tags">${tags.map((t,j)=>`<button class="tag ${has(t)?"on":""}" data-tag="${j}">${esc(t)}</button>`).join("")}</div><div class="muted" style="font-size:12px">One tap adds the tag and closes. Or type below.</div>` : ""}
     <textarea class="txt" id="nTxt" maxlength="400" placeholder="e.g. Student said goggles but no gloves">${esc(cur)}</textarea>
     <div style="display:flex;gap:10px">${cur?`<button class="btn" id="nDel">Delete</button>`:""}<button class="btn" id="nNo" style="flex:1">Cancel</button><button class="btn primary" id="nGo" style="flex:1">Save note</button></div>`);
-  setTimeout(()=>{ const t=$("nTxt"); if(t){ t.focus(); t.setSelectionRange(t.value.length,t.value.length); } }, 50);
+  if(!tags.length || form.tEnd) setTimeout(()=>{ const t=$("nTxt"); if(t){ t.focus(); t.setSelectionRange(t.value.length,t.value.length); } }, 50);   // don't pop the keyboard mid-test when tags are there
   $("nNo").onclick = closeSheet;
   const save = v => { form.itemNotes = Object.assign({}, form.itemNotes); if(v) form.itemNotes[i] = v; else delete form.itemNotes[i]; saveDraft(); closeSheet(); render(); };
   $("nGo").onclick = ()=>save($("nTxt").value.trim());
+  for(const b of document.querySelectorAll("#m [data-tag]")) b.onclick = ()=>{
+    const t = tags[+b.dataset.tag], parts = cur ? cur.split(" · ").filter(Boolean) : [];
+    const next = parts.includes(t) ? parts.filter(x=>x!==t) : parts.concat([t]);
+    save(next.join(" · "));
+  };
   if(cur) $("nDel").onclick = ()=>save("");
 }
 
@@ -613,7 +683,7 @@ setInterval(tick, 1000);
 boot();
 
 /* ---------- "new version available" check (GitHub Pages caches pages for a few minutes) ---------- */
-const BUILD = "20261201132758";
+const BUILD = "20261201162409";
 function checkVersion(){
   if(window.__testDb) return;
   fetch("version.json?t=" + Date.now(), {cache: "no-store"}).then(r=>r.ok? r.json() : null).then(v=>{

@@ -378,6 +378,11 @@ textarea.txt{min-height:110px;resize:vertical}
 .se-subs{display:flex;flex-wrap:wrap;gap:2px 16px;margin:4px 0 0 4px;font-size:14px}
 .se-crit{display:grid;gap:2px;margin-top:6px;font-size:14px}
 .se-inote{margin-top:4px;width:100%;font-size:13px}
+.sc-rows{display:grid;gap:6px;max-height:42vh;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px}
+.sc-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:10px;align-items:start;font-size:13px}
+.sc-row textarea{font-size:13px;min-height:34px}
+.se-hd{font-weight:700;text-transform:uppercase;font-size:11px;letter-spacing:.06em;color:var(--muted);margin-top:6px}
+.sc-skill{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:8px;margin-top:4px}
 .att{display:flex;gap:8px;align-items:center;font-size:14px;padding:4px 0;border-bottom:1px dashed var(--line)}
 .att:last-child{border-bottom:0}
 .att .r{font-family:var(--mono);font-weight:600;width:20px}
@@ -1078,7 +1083,7 @@ function renderStations(){
     const head = stNote + `<div class="st-head" id="card-${ins.id}"><span class="stnbadge ${st.slot?"":"none"}">${st.slot||"–"}</span><h3>${esc(ins.name)}</h3>
         <select data-act="slot" data-iid="${ins.id}" aria-label="Station number for ${esc(ins.name)}" style="margin-left:0;max-width:150px">${slotOpts}</select>
         <label class="brk"><input type="checkbox" data-act="break" data-iid="${ins.id}" ${st.onBreak?"checked":""} ${st.studentId?"disabled":""}> Not here</label>
-        <select data-act="skill" data-iid="${ins.id}" aria-label="Skill for ${esc(ins.name)}" ${st.studentId?"disabled":""}>${opts}</select></div>`;
+        <select data-act="skill" data-iid="${ins.id}" aria-label="Skill for ${esc(ins.name)}" ${st.studentId?"disabled":""}>${opts}</select>${scenarioSelect(ins.id, st)}</div>`;
     if(st.studentId){
       const s = student(st.studentId);
       const r = rec(st.studentId, st.skillId);
@@ -1884,6 +1889,7 @@ function renderSetup(){
       <p class="hint">What the instructor reads to the candidate before tapping Start. Shown on the instructor screen for that skill. Shared by all labs.</p>
       <div class="list">${allSkills().filter(k=>SKILL_SHEETS[k.id] || activeSkills().some(a=>a.id===k.id)).map(k=>`<div class="field"><label for="pr-${k.id}">${esc(k.name)}</label>
         <textarea class="txt" id="pr-${k.id}" data-edit="prompt" data-kid="${k.id}" placeholder="Paste the instructions you read to the candidate for this skill">${esc(prompts[k.id]||"")}</textarea></div>`).join("")}</div></div>
+    ${scenariosCard()}
     <div class="card"><h2>Instructor screens</h2>
       <p class="hint">Instructors grade on their own device at <b>${esc(stationUrl())}</b> with a station code. No account needed. They only see the student you send them, and every sheet waits for your approval.</p>
       <div class="row"><button class="btn primary" data-act="codes">Show station codes</button></div></div>
@@ -1898,7 +1904,7 @@ function renderSetup(){
 }
 let setupDirty = false;
 let pointerDown = false;
-const DRAFT_IDS = ["newIns","newStu","newPool","newClass","clearTxt"];
+const DRAFT_IDS = ["newIns","newStu","newPool","newClass","clearTxt","noteTags"];
 function restoreDrafts(drafts){ for(const id of DRAFT_IDS){ const d=$(id); if(d && drafts[id]) d.value = drafts[id]; } }
 function flushSetup(){ if(setupDirty && ui.tab==="setup" && !pointerDown && !($("setup").contains(document.activeElement) && document.activeElement.matches("input.txt,textarea.txt"))) renderSetup(); }
 document.addEventListener("pointerdown", ()=>{ pointerDown = true; }, true);
@@ -2053,6 +2059,12 @@ document.addEventListener("click", e=>{
     if(act==="printsub"){ const x=subs.find(s=>s.id===a.dataset.sub); if(x) printSheet(x.skillId, Object.assign({}, x, {result: x.result})); return; }
     if(act==="printatt") return printAttempt(a.dataset.aid);
     if(act==="sheetentry") return openSheetEntry(a.dataset.aid, a.dataset.sid);
+    if(act==="scnew") return openScenarioEdit(null, a.dataset.skill);
+    if(act==="scedit") return openScenarioEdit(a.dataset.id);
+    if(act==="scsave") return saveScenario(a.dataset.id, a.dataset.skill);
+    if(act==="scdel"){ const x = scripts.scenarios.find(z=>z.id===a.dataset.id); if(!x) return;
+      return confirmBox("Delete scenario?", `Deletes <b>${esc(x.name)}</b>. Sheets already graded keep its name.`, "Delete", ()=>{ if(!guard()) return; scripts.scenarios = scripts.scenarios.filter(z=>z.id!==x.id); for(const st of Object.values(live.stations)) if(st.scenarioId===x.id) delete st.scenarioId; saveLive(); renderSetup(); saveScripts(); }); }
+    if(act==="tagsave"){ if(!guard()) return; const v = $("noteTags").value.split("\n").map(x=>x.trim()).filter(Boolean).slice(0, 12).map(x=>x.slice(0, 40)); scripts.noteTags = v.length ? v : NOTE_TAGS_DEFAULT; renderSetup(); return saveScripts().then(()=>toast("Note tags saved.")).catch(()=>toast("Couldn't save the note tags.", {bad:true})); }
     if(act==="chatsel"){ chat.sel = a.dataset.sel; renderChat(true); const i=$("chatIn"); if(i && !i.closest("[hidden]")) i.focus(); return; }
     if(act==="chatsend") return chatSend(($("chatIn")||{}).value);
     if(act==="chatquick") return chatSend(chatQuick.owner[+a.dataset.n], true);
@@ -2162,6 +2174,8 @@ document.addEventListener("change", e=>{
   if(e.target.id==="chatDay"){ chat.sel = e.target.value===todayStr() ? "group" : "group@"+e.target.value; renderChat(true); return; }
   const t = e.target;
   if(t.dataset.act==="skill") return setStationSkill(t.dataset.iid, t.value);
+  if(t.dataset.act==="scen") return setStationScenario(t.dataset.iid, t.value);
+  if(t.id==="scOther" && t.value){ const k = t.value; t.value = ""; return openScenarioEdit(null, k); }
   if(t.dataset.act==="break") return setBreak(t.dataset.iid, t.checked);
   if(t.id==="importFile" && t.files && t.files[0]){ const f=t.files[0]; confirmBox("Import data?", `This writes everything in <b>${esc(f.name)}</b> into this tracker, replacing matching labs, students and results.`, "Import", ()=>importData(f)); $("cfOk").className="btn primary"; return; }
   if(t.dataset.act==="givevia"){ ui.giveVia = t.value || null; renderGive(); return; }
@@ -2232,6 +2246,109 @@ $("sortBy").addEventListener("change", e=>{ ui.sort=e.target.value; buildIndex()
 setInterval(()=>{ for(const el of document.querySelectorAll("[data-since]")) el.textContent = elapsed(el.dataset.since); }, 30000);
 setInterval(()=>{ if(ui.tab==="testing" && db) { buildIndex(); renderGrid(); } }, 60000);
 
+
+/* ===================== Scenario scripts + note tags (shown on the instructor's sheet) =====================
+   app/scripts = {scenarios:[{id, skillId, name, supplies, read, notes, lines:{rowIndex: text}}], noteTags:[...]}   */
+const NOTE_TAGS_DEFAULT = ["Prompted", "Verbalized only", "Out of order", "Incomplete", "Late", "Incorrect"];
+const SCENARIOS_DEFAULT = [
+  {id:"scn-infant-fall", skillId:"pa-trauma", name:"Infant fall from kitchen counter", supplies:"",
+   read:"You are dispatched to a private home for an infant/child that fell. The mother greets you at the door and is available to answer your questions.\nDo you have any questions?",
+   notes:"“YOU MAY BEGIN NOW” – set timer.",
+   lines:{2:"Scene – safe", 3:"Infant fell from kitchen counter", 4:"1 patient",
+     9:"A six-month-old male infant laying on the kitchen table", 10:"Pt is unresponsive", 11:"C/c is unknown\nNo environmental life threats",
+     12:"Airway is open", 13:"Breathing is slightly fast and shallow", 14:"No excessive bleeding is obvious at this time\nPulse is rapid\nSkin color is pale, cool, and moist",
+     17:"Pulse of 160, PPV",
+     18:"Pt is unresponsive – student may assess signs from the physical exam and get more information from the mother.\nO – 30 minutes\nP – mother left infant on kitchen counter and left the room for approximately 5 minutes; found infant on tile floor upon return. He has not moved or cried since the incident.\nQ – unable to obtain\nR – unable to obtain\nS – unable to obtain\nT – 30 minutes ago\nA – no allergies\nM – no medications\nP – no significant medical history\nL – a bottle one hour ago\nE – mother left her son on the kitchen counter, left the room, and found him on the tile floor upon her return. He has not cried since the incident."}},
+  {id:"scn-chest-pain", skillId:"pa-medical", name:"65 y/o male, severe chest pain", supplies:"Gloves · Stethoscope / BP cuff (student's) · O2 tank · BVM and NRB mask · Various medications",
+   read:"You are dispatched to a private home for a 65 y/o male patient who complains of severe chest pain. You find him sitting on his couch. His wife greets you at the door.",
+   notes:"Medical direction: the student MUST give gender, age, weight, hx, allergies, medications, s/s (cc) and VS – otherwise reply “not enough information to make a decision.” YES to 325 mg aspirin. NO to NTG. If the student ASKS to give NTG = critical fail (BP).",
+   lines:{2:"Scene is safe", 3:"NOI – chest pain", 4:"1 Pt",
+     8:"Older man in moderate to severe distress, sitting upright clutching his chest on the couch",
+     11:"Airway: verbal, speaks in complete sentences (OPEN / patent), no abnormal airway sounds, no secretions\nBreathing: labored, rapid and shallow",
+     12:"Pulse: bounding / rapid / irregular\nSkin: pale, warm, slightly moist\nCap refill 5 seconds",
+     15:"O – malaise for several days with chest pain beginning about one hour ago\nP – patient was mowing the lawn when pain began\nQ – “It feels like a truck parked on my chest”\nR – radiates from the substernal to left shoulders\nS – 8/10\nT – began about 1 hour ago",
+     16:"A – Septra, Penicillin, Egg\nM – Plavix, Lopressor, NTG, ASA\nP – Angioplasty in 2009, AFib\nL – Sandwich 2 hrs ago, water 10 min ago\nE – General fatigue for several days, chest pain 1 hr ago",
+     18:"Physical exam – unremarkable (cap refill 5 sec)", 20:"BP 88/58 · HR 126 and irregular · Resp 28",
+     22:"Medical direction says YES to 325 mg aspirin and NO to NTG.\nIf the student ASKS to give NTG = critical fail (BP)."}}
+];
+const MEDICAL_PROMPT = "This station is designed to test your ability to perform a patient assessment of a victim with a chief complaint of a medical nature and you will need to voice-treat all conditions and injuries that you discover. You must conduct your assessment as you would in the field, including communication with your patient and medical direction. As you conduct your assessment, you should state everything you are assessing. Clinical information and patient/bystander responses will be given to you after you correctly demonstrate how you would normally gain that information. You may assume that you have two qualified EMT assistants and they are correctly carrying out the verbal treatments you indicate. You only need to voice-treat your patient, but you must demonstrate your assessment using the model. You have 15 minutes to complete this skill station. Do you have any questions about the testing process?";
+let scripts = {scenarios: [], noteTags: NOTE_TAGS_DEFAULT}, scriptsSub = null, scriptsSeeded = false;
+function subscribeScripts(){
+  if(scriptsSub) scriptsSub();
+  scriptsSub = db.doc("app/scripts").onSnapshot(sn=>{
+    if(!sn.exists){
+      if(writable && !scriptsSeeded){ scriptsSeeded = true; retry(()=>db.doc("app/scripts").set({scenarios: SCENARIOS_DEFAULT, noteTags: NOTE_TAGS_DEFAULT})).catch(()=>{});
+        if(!(prompts["pa-medical"]||"").trim()){ prompts["pa-medical"] = MEDICAL_PROMPT; savePrompts().catch(()=>{}); } }
+      return;
+    }
+    const d = sn.data();
+    const next = {scenarios: Array.isArray(d.scenarios) ? d.scenarios : [], noteTags: Array.isArray(d.noteTags) && d.noteTags.length ? d.noteTags : NOTE_TAGS_DEFAULT};
+    if(JSON.stringify(next)===JSON.stringify(scripts)) return;
+    scripts = next; for(const k of Object.keys(codeCache)) delete codeCache[k]; scheduleCodeSync();
+    if(ui.tab==="setup") renderSetup(); if(ui.tab==="testing") renderAll();
+  }, ()=>{});
+}
+function scenariosFor(skillId){ return scripts.scenarios.filter(x=>x.skillId===skillId); }
+function saveScripts(){ const body = clone(scripts); for(const k of Object.keys(codeCache)) delete codeCache[k]; scheduleCodeSync(); return enqueue("app/scripts", ()=>retry(()=>db.doc("app/scripts").set(body))); }
+function setStationScenario(iid, sc){
+  if(!guard()) return;
+  const st = live.stations[iid]; if(!st) return;
+  if(sc) st.scenarioId = sc; else delete st.scenarioId;
+  saveLive(); renderAll();
+}
+function scenarioSelect(iid, st){
+  const list = st.skillId ? scenariosFor(st.skillId) : [];
+  if(!list.length) return "";
+  return `<select data-act="scen" data-iid="${iid}" aria-label="Scenario" title="Scenario for this station" style="max-width:230px">
+    <option value="">Scenario: instructor picks</option>${list.map(x=>`<option value="${esc(x.id)}" ${x.id===st.scenarioId?"selected":""}>Scenario: ${esc(x.name)}</option>`).join("")}</select>`;
+}
+function openScenarioEdit(id, skillId){
+  const x = id ? scripts.scenarios.find(z=>z.id===id) : {id:"", skillId, name:"", supplies:"", read:"", notes:"", lines:{}};
+  if(!x) return;
+  const sheet = SKILL_SHEETS[x.skillId]; if(!sheet) return;
+  const rows = sheet.rows.map((r,i)=>{
+    if(r.h) return `<div class="se-hd">${esc(r.h)}</div>`;
+    if(r.note) return "";
+    const lab = r.t + (r.subs? " (" + r.subs.join(", ") + ")" : r.choose? " (" + r.opts.join(", ") + ")" : "");
+    const v = (x.lines||{})[i] || "";
+    return `<label class="sc-row"><span>${esc(lab)}</span><textarea class="txt" data-line="${i}" rows="${Math.max(1, Math.min(8, v.split("\n").length))}" placeholder="What the instructor says or shows for this step (optional)">${esc(v)}</textarea></label>`;
+  }).join("");
+  openModal(`<div class="row"><h2>${id? "Edit" : "New"} scenario · ${esc(skill(x.skillId).short)}</h2><button class="btn small x" data-act="close">Close</button></div>
+    <div class="field"><label for="scName">Scenario name or number</label><input class="txt" id="scName" value="${esc(x.name)}" placeholder="e.g. #3 Motorcycle crash" maxlength="80"></div>
+    <div class="two" style="gap:10px">
+      <div class="field"><label for="scRead">Read to the candidate (dispatch)</label><textarea class="txt" id="scRead" rows="4">${esc(x.read||"")}</textarea></div>
+      <div class="field"><label for="scNotes">Instructor-only notes</label><textarea class="txt" id="scNotes" rows="4" placeholder="e.g. medical direction rules, what counts as a critical fail">${esc(x.notes||"")}</textarea></div>
+    </div>
+    <div class="field"><label for="scSup">Supplies needed</label><input class="txt" id="scSup" value="${esc(x.supplies||"")}"></div>
+    <p class="why" style="margin:4px 0 0">Script for each step. It shows in a box right under that step on the instructor's sheet. Use a new line for each item (e.g. O, P, Q…).</p>
+    <div class="sc-rows">${rows}</div>
+    <div class="row"><button class="btn primary" data-act="scsave" data-id="${esc(x.id)}" data-skill="${esc(x.skillId)}">Save scenario</button><button class="btn" data-act="close">Cancel</button></div>`);
+  $("modal").classList.add("wide");
+}
+function saveScenario(id, skillId){
+  if(!guard()) return;
+  const name = $("scName").value.trim(); if(!name){ toast("Give the scenario a name or number.", {bad:true}); $("scName").focus(); return; }
+  const lines = {}; for(const t of document.querySelectorAll("[data-line]")){ const v = t.value.replace(/\s+$/,""); if(v.trim()) lines[t.dataset.line] = v; }
+  const x = {id: id || uid("scn"), skillId, name, supplies: $("scSup").value.trim(), read: $("scRead").value.trim(), notes: $("scNotes").value.trim(), lines};
+  const i = scripts.scenarios.findIndex(z=>z.id===x.id);
+  if(i>=0) scripts.scenarios[i] = x; else scripts.scenarios.push(x);
+  closeModal(); renderSetup(); saveScripts().then(()=>toast(`Saved scenario “${name}”.`)).catch(()=>toast("Couldn't save the scenario.", {bad:true}));
+}
+function scenariosCard(){
+  const skills = allSkills().filter(k=>SKILL_SHEETS[k.id]);
+  const by = skills.map(k=>{ const list = scenariosFor(k.id); if(!list.length && !["pa-trauma","pa-medical"].includes(k.id)) return "";
+    return `<div class="sc-skill"><div class="row" style="gap:8px"><b>${esc(k.short)}</b><span class="why">${list.length} scenario${list.length===1?"":"s"}</span><button class="btn small" data-act="scnew" data-skill="${k.id}" style="margin-left:auto">+ Add</button></div>
+      ${list.map(x=>`<div class="li"><span class="grow">${esc(x.name)}<span class="why"> · ${Object.keys(x.lines||{}).length} steps scripted</span></span><button class="btn small" data-act="scedit" data-id="${esc(x.id)}">Edit</button><button class="btn small ghost" data-act="scdel" data-id="${esc(x.id)}">Delete</button></div>`).join("")}</div>`; }).join("");
+  const other = skills.filter(k=>!["pa-trauma","pa-medical"].includes(k.id) && !scenariosFor(k.id).length);
+  return `<div class="card"><h2>Scenarios</h2>
+    <p class="hint">Scripts show right under each step on the instructor's sheet, with the dispatch to read before Start. Pick a scenario for a station on the Testing tab, or let the instructor pick on their phone.</p>
+    ${by}
+    ${other.length? `<div class="row" style="gap:8px"><select class="txt" id="scOther" style="width:auto"><option value="">Add a scenario for another skill…</option>${other.map(k=>`<option value="${k.id}">${esc(k.name)}</option>`).join("")}</select></div>` : ""}
+    <h3 style="margin-top:10px">One-tap note tags</h3>
+    <p class="hint">When an instructor taps + Note on a step, these appear as buttons. One tap adds the tag and closes, so they can keep watching the candidate. One per line.</p>
+    <textarea class="txt" id="noteTags" rows="4">${esc(scripts.noteTags.join("\n"))}</textarea>
+    <div class="row"><button class="btn small" data-act="tagsave">Save note tags</button></div></div>`;
+}
 
 /* ===================== Chat: group chat for today's instructors + a private thread with each =====================
    dm/{stationCode}/msgs      private thread with one instructor (their code is the key, as for everything else)
@@ -2448,6 +2565,7 @@ function codePayload(iid){
     toGive: releasedFor(iid),
     groupId: (!st.onBreak && live.chat && live.chat.date===todayStr() && live.chat.gid) ? live.chat.gid : null,
     groupHere: presentInstructors().map(i=>i.name), quickReplies: chatQuick.ins,
+    scenarios: st.skillId ? scenariosFor(st.skillId) : [], scenarioId: st.scenarioId || null, noteTags: scripts.noteTags,
     student: stu ? {id: stu.id, name: sname(stu), attemptNo: (buildIndex(), rec(stu.id, st.skillId).n + 1), startedAt: st.startedAt || null, sendId: st.sendId || null,
       assistantName: st.assistantId ? sname(student(st.assistantId)) : null} : null};
 }
@@ -2673,7 +2791,8 @@ function sheetFromSub(x, res){
   return {marks: x.marks||{}, critical: x.critical||[], criticalNotes: x.criticalNotes||"", notes: x.notes||"", scenario: x.scenario||"",
     points: x.points, examiner: x.examiner, startedAt: x.startedAt||null, endedAt: x.endedAt||null, submittedAt: x.submittedAt||null,
     approvedAt: new Date().toISOString(), submittedResult: x.result, sheetCode: (SKILL_SHEETS[x.skillId]||{}).code || null,
-    pauses: x.pauses || [], pausedMs: x.pausedMs || 0, activeMs: x.activeMs != null ? x.activeMs : null, itemNotes: x.itemNotes || {}};
+    pauses: x.pauses || [], pausedMs: x.pausedMs || 0, activeMs: x.activeMs != null ? x.activeMs : null, itemNotes: x.itemNotes || {},
+    markAt: x.markAt || {}, scenarioId: x.scenarioId || null};
 }
 async function approveSub(subId, res){
   if(!guard()) return;
@@ -3055,7 +3174,7 @@ function startData(){
       if(!want){ try{ want = localStorage.getItem("skills-class"); }catch(e){} }
       if(!classes.find(c=>c.id===want)) want = classes[0] && classes[0].id;
       if(want && want!==cls) openClass(want); else renderAll();
-      subscribeShared(); subscribeHistory(); subscribePrompts(); subscribeChatQuick();
+      subscribeShared(); subscribeHistory(); subscribePrompts(); subscribeChatQuick(); subscribeScripts();
     } else if(!snap.metadata.fromCache){
       createClasses();
     }
@@ -3064,7 +3183,7 @@ function startData(){
 boot();
 
 /* ---------- "new version available" check (GitHub Pages caches pages for a few minutes) ---------- */
-const BUILD = "20261201132758";
+const BUILD = "20261201162409";
 function checkVersion(){
   if(window.__testDb) return;
   fetch("version.json?t=" + Date.now(), {cache: "no-store"}).then(r=>r.ok? r.json() : null).then(v=>{
