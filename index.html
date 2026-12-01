@@ -2296,6 +2296,7 @@ let scripts = {scenarios: [], noteTags: NOTE_TAGS_DEFAULT}, scriptsSub = null, s
 function subscribeScripts(){
   if(scriptsSub) scriptsSub();
   scriptsSub = db.doc("app/scripts").onSnapshot(sn=>{
+    if(!scriptsLoaded && (sn.exists || !writable)){ scriptsLoaded = true; scheduleCodeSync(); }
     if(!sn.exists){
       if(writable && !scriptsSeeded){ scriptsSeeded = true; retry(()=>db.doc("app/scripts").set({scenarios: SCENARIOS_DEFAULT, noteTags: NOTE_TAGS_DEFAULT})).catch(()=>{});
         if(!(prompts["pa-medical"]||"").trim()){ prompts["pa-medical"] = MEDICAL_PROMPT; savePrompts().catch(()=>{}); } }
@@ -2306,7 +2307,7 @@ function subscribeScripts(){
     if(JSON.stringify(next)===JSON.stringify(scripts)) return;
     scripts = next; for(const k of Object.keys(codeCache)) delete codeCache[k]; scheduleCodeSync();
     if(ui.tab==="setup") renderSetup(); if(ui.tab==="testing") renderAll();
-  }, ()=>{});
+  }, ()=>{ scriptsLoaded = true; scheduleCodeSync(); });
 }
 function scenariosFor(skillId){ return scripts.scenarios.filter(x=>x.skillId===skillId); }
 function saveScripts(){ const body = clone(scripts); for(const k of Object.keys(codeCache)) delete codeCache[k]; scheduleCodeSync(); return enqueue("app/scripts", ()=>retry(()=>db.doc("app/scripts").set(body))); }
@@ -2389,10 +2390,11 @@ function subscribeChatQuick(){
   if(chatQuickSub) chatQuickSub();
   chatQuickSub = db.doc("app/chatQuick").onSnapshot(s=>{
     const d = s.exists ? s.data() : {};
+    if(!quickLoaded){ quickLoaded = true; scheduleCodeSync(); }
     const next = {owner: Array.isArray(d.owner) && d.owner.length ? d.owner : CHAT_QUICK_DEFAULT.owner, ins: Array.isArray(d.ins) && d.ins.length ? d.ins : CHAT_QUICK_DEFAULT.ins};
     if(JSON.stringify(next)===JSON.stringify(chatQuick)) return;   // unchanged: nothing to redraw or resend
     chatQuick = next; scheduleCodeSync(); if(ui.tab==="chat") renderChat(true);
-  }, ()=>{});
+  }, ()=>{ quickLoaded = true; scheduleCodeSync(); });
 }
 function ensureChatDay(){
   if(!writable || swapping || !live || !loaded || !loaded.live) return;   // never save before this lab's layout has loaded
@@ -2589,9 +2591,13 @@ function codePayload(iid){
     student: stu ? {id: stu.id, name: sname(stu), attemptNo: (buildIndex(), rec(stu.id, st.skillId).n + 1), startedAt: st.startedAt || null, sendId: st.sendId || null,
       assistantName: st.assistantId ? sname(student(st.assistantId)) : null} : null};
 }
+let promptsLoaded = false, scriptsLoaded = false, quickLoaded = false;
 async function syncCodes(){
   if(swapping) return;
   if(!db || !writable || !cls) return;
+  // Wait until prompts, scenarios and quick replies have loaded. Writing station cards before that would
+  // briefly wipe the candidate prompt and scenario script off every instructor's screen.
+  if(!promptsLoaded || !scriptsLoaded || !quickLoaded) return;
   ensureChatDay();
   for(const [iid, st] of Object.entries(live.stations||{})){
     if(!st || !st.code || !instructor(iid)) continue;
@@ -2706,7 +2712,7 @@ function applyTold(){
 let prompts = {}, promptsSub = null;
 function subscribePrompts(){
   if(promptsSub || !db) return;
-  promptsSub = db.doc("app/prompts").onSnapshot(snap=>{ const next = snap.exists ? clone(snap.data()) : {}; if(JSON.stringify(next)===JSON.stringify(prompts)) return; prompts = next; scheduleCodeSync(); for(const k of Object.keys(codeCache)) delete codeCache[k]; if(ui.tab==="setup") renderSetup(); }, ()=>{});
+  promptsSub = db.doc("app/prompts").onSnapshot(snap=>{ const next = snap.exists ? clone(snap.data()) : {}; if(!promptsLoaded){ promptsLoaded = true; scheduleCodeSync(); } if(JSON.stringify(next)===JSON.stringify(prompts)) return; prompts = next; scheduleCodeSync(); for(const k of Object.keys(codeCache)) delete codeCache[k]; if(ui.tab==="setup") renderSetup(); }, ()=>{ promptsLoaded = true; scheduleCodeSync(); });
 }
 function savePrompts(){ const body = clone(prompts); for(const k of Object.keys(codeCache)) delete codeCache[k]; scheduleCodeSync(); return enqueue("app/prompts", ()=>retry(()=>db.doc("app/prompts").set(body))); }
 
@@ -3203,7 +3209,7 @@ function startData(){
 boot();
 
 /* ---------- "new version available" check (GitHub Pages caches pages for a few minutes) ---------- */
-const BUILD = "20261201230421";
+const BUILD = "20261201230856";
 function checkVersion(){
   if(window.__testDb) return;
   fetch("version.json?t=" + Date.now(), {cache: "no-store"}).then(r=>r.ok? r.json() : null).then(v=>{
