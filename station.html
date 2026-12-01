@@ -53,7 +53,11 @@ h1,h2,h3{font-family:var(--display);margin:0}
 .inote b{color:var(--warn)}
 .timer{margin-left:auto;font-family:var(--mono);font-weight:600;font-size:20px;padding:3px 10px;border-radius:8px;background:var(--accent-soft);color:var(--accent)}
 .timer.paused{background:var(--warn);color:#fff}
-.timer.near{background:var(--warn-soft);color:var(--warn)} .timer.over{background:var(--fail);color:#fff}
+.timer.warn2{background:#ffd43b;color:#3d2e00} .timer.warn1{background:var(--fail);color:#fff}
+.clockbig.warn2{background:#ffd43b;color:#3d2e00;border-radius:10px;padding:0 10px} .clockbig.warn1{background:var(--fail);color:#fff;border-radius:10px;padding:0 10px}
+.clockcard.warn2{border:2px solid #e0a800} .clockcard.warn1{border:2px solid var(--fail)}
+.clockleft{font-size:13px;font-weight:700;color:var(--muted);margin-top:2px}
+.clockcard.warn2 .clockleft{color:#8a6500} .clockcard.warn1 .clockleft{color:var(--fail)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;display:grid;gap:10px}
 .big{font-family:var(--display);font-size:24px;font-weight:800}
 .muted{color:var(--muted);font-size:14px}
@@ -424,9 +428,9 @@ function render(){
     return;
   }
   const ended = !!form.tEnd;
-  const clockCard = `<div class="card clockcard">
+  const clockCard = `<div class="card clockcard" id="clockCard">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <div><div class="muted">${ended?"Test ended":"Test in progress"}</div><div class="clockbig ${ended||form.pausedAt?"stopped":""}" id="clockBig">${durText(activeTestMs(form))}</div></div>
+        <div><div class="muted">${ended?"Test ended":"Test in progress"}</div><div class="clockbig ${ended||form.pausedAt?"stopped":""}" id="clockBig">${durText(activeTestMs(form))}</div>${sh.timeLimitMin && !ended? `<div class="clockleft" id="clockLeft"></div>` : ""}</div>
         ${locked? "" : ended ? `<button class="btn" id="undoEnd" style="margin-left:auto">Undo end</button>` : `<button class="btn endbtn" id="endTest" style="margin-left:auto">End test</button>`}
       </div>
       ${form.pausedAt? `<div class="pausedbar">Clock paused${form.pauseReason?`: ${esc(form.pauseReason)}`:""}. Tap Resume at the top when you're ready.</div>`:""}
@@ -679,14 +683,18 @@ function tick(){
   el.classList.toggle("paused", !!form.pausedAt);
   el.textContent = durText(ms);
   const big = $("clockBig"); if(big) big.textContent = durText(ms);
-  el.classList.toggle("near", !!(sh && sh.timeLimitMin && ms >= (sh.timeLimitMin-2)*60000 && ms < sh.timeLimitMin*60000));
-  el.classList.toggle("over", !!(sh && sh.timeLimitMin && ms >= sh.timeLimitMin*60000));
+  // time limit: yellow with 2 minutes left, red with 1 minute left (and once time is up)
+  const lim = sh && sh.timeLimitMin ? sh.timeLimitMin*60000 : 0, left = lim - ms;
+  const w2 = !!lim && left <= 120000 && left > 60000, w1 = !!lim && left <= 60000;
+  for(const x of [el, big, $("clockCard")]) if(x){ x.classList.toggle("warn2", w2); x.classList.toggle("warn1", w1); }
+  const lt = $("clockLeft");
+  if(lt) lt.textContent = !lim ? "" : left > 0 ? `${durText(left + 999)} left of ${sh.timeLimitMin} min` : `Time's up +${durText(-left)}`;
 }
 setInterval(tick, 1000);
 boot();
 
 /* ---------- "new version available" check (GitHub Pages caches pages for a few minutes) ---------- */
-const BUILD = "20261201225134";
+const BUILD = "20261201225936";
 function checkVersion(){
   if(window.__testDb) return;
   fetch("version.json?t=" + Date.now(), {cache: "no-store"}).then(r=>r.ok? r.json() : null).then(v=>{
