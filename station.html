@@ -236,6 +236,9 @@ function listen(c){
     const prev = stationDoc; stationDoc = snap.data();
     const tm = toldMap(); let ch = false; for(const g of (stationDoc.toGive||[])){ if(tm[g.aid]!==undefined && !!tm[g.aid]===g.told){ delete tm[g.aid]; ch = true; } } if(ch) store("told:"+code, tm);
     const prevSend = prev && prev.student ? prev.student.sendId : null, nowSend = stationDoc.student ? stationDoc.student.sendId : null;
+    const prevStudent = prev && prev.student ? prev.student.name : null;
+    if(prevSend && prevSend !== nowSend && prevStudent && !store("sub:"+prevSend) && form && !form.tStart){
+      miniToast(`${prevStudent} was recalled by the lead instructor.`); try{ navigator.vibrate && navigator.vibrate(150); }catch(e){} }
     if(prevSend !== nowSend){ loadFormFor(stationDoc); if(stationDoc.student && form && !form.tStart && !store("sub:"+stationDoc.student.sendId)) pushStatus("called"); }
     render(); syncChat();
   }, err=>{ store("station-code", null); askCode("That code isn't active. Check it with the lead instructor."); });
@@ -683,7 +686,7 @@ setInterval(tick, 1000);
 boot();
 
 /* ---------- "new version available" check (GitHub Pages caches pages for a few minutes) ---------- */
-const BUILD = "20261201162409";
+const BUILD = "20261201175050";
 function checkVersion(){
   if(window.__testDb) return;
   fetch("version.json?t=" + Date.now(), {cache: "no-store"}).then(r=>r.ok? r.json() : null).then(v=>{

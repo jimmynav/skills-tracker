@@ -939,6 +939,24 @@ function cancelTest(iid){
   const st = live.stations[iid]; if(!st) return;
   st.studentId=null; st.startedAt=null; st.override=null; st.assistantId=null; st.sendId=null; renderAll(); saveLive();
 }
+/* Recall: take a sent student back before the instructor taps Start. They return to the waiting list with their place kept. */
+function canRecall(iid){
+  const st = live.stations[iid]; if(!st || !st.studentId || pendingFor(iid)) return false;
+  if(!st.code) return true;                       // no instructor screen in use
+  const x = statusFor(iid); return !x || x.phase==="called";
+}
+function recallStudent(iid){
+  if(!guard()) return;
+  const st = live.stations[iid]; if(!st || !st.studentId) return;
+  if(!canRecall(iid)){ toast("The instructor has already started this test. Use “Student left without testing” on the Testing tab if they really have to stop.", {bad:true}); renderAll(); return; }
+  const before = {studentId: st.studentId, startedAt: st.startedAt, override: st.override, assistantId: st.assistantId, sendId: st.sendId};
+  const name = sname(student(st.studentId)), who = iname(iid);
+  st.studentId=null; st.startedAt=null; st.override=null; st.assistantId=null; st.sendId=null; renderAll(); saveLive();
+  toast(`Recalled ${name} from ${who}. They're back in the waiting list.`, {undo: ()=>{
+    if(!guard()) return; const now = live.stations[iid];
+    if(!now || now.studentId){ toast("Someone else was already sent there, so the recall can't be undone.", {bad:true}); return; }
+    Object.assign(now, before); renderAll(); saveLive(); }});
+}
 function setStationSkill(iid, kid){
   if(!guard()) return;
   const st = ensureStation(iid);
@@ -996,7 +1014,7 @@ function fmCard(ins, mini){
     const n = rec(st.studentId, st.skillId).n + 1;
     line = `<span class="stu" title="${n===1?"1st attempt":`Retest · attempt ${n} of ${MAX_ATTEMPTS}`}">${esc(sname(student(st.studentId)))}${n>1?` <small style="color:var(--warn)">R${n}</small>`:""}</span>
       <span class="s">${n===1?"1st attempt":`Retest · attempt ${n} of ${MAX_ATTEMPTS}`}${st.override?" · rules skipped":""}</span>${assistHtml(ins.id, true)}${subHtml(ins.id, true)}`;
-    acts = `${stationClock(ins.id)}<button class="btn pass" data-act="pass" data-iid="${ins.id}">Pass</button><button class="btn fail" data-act="fail" data-iid="${ins.id}">Fail</button>`;
+    acts = `${stationClock(ins.id)}${canRecall(ins.id)? `<button class="btn small" data-act="recall" data-iid="${ins.id}" title="Take the student back before the instructor starts">Recall</button>` : ""}<button class="btn pass" data-act="pass" data-iid="${ins.id}">Pass</button><button class="btn fail" data-act="fail" data-iid="${ins.id}">Fail</button>`;
   } else if(!mini && k && !st.onBreak){
     const sg = suggestions(ins.id), ok = sg.ok;
     const ov = sg.blocked.filter(b=>b.e.sameInstr);   // only blocked because they already tested with this instructor
@@ -1093,6 +1111,7 @@ function renderStations(){
           <div><div class="who">${esc(sname(s))}</div>
           <div class="meta">${esc(k?k.name:"")} · ${n===1?"1st attempt":`<b style="color:var(--warn)">Retest · attempt ${n} of ${MAX_ATTEMPTS}</b>`} ${st.override?` · <b style="color:var(--warn)">Rules skipped</b>`:""}</div></div>
           <div class="btns">${stationClock(ins.id)}
+            ${canRecall(ins.id)? `<button class="btn" data-act="recall" data-iid="${ins.id}" title="Take the student back before the instructor starts">Recall</button>` : ""}
             <button class="btn pass" data-act="pass" data-iid="${ins.id}">Pass</button>
             <button class="btn fail" data-act="fail" data-iid="${ins.id}">Fail</button>
           </div>
@@ -2089,6 +2108,7 @@ document.addEventListener("click", e=>{
     if(act==="pass") return recordResult(iid, "P");
     if(act==="fail") return recordResult(iid, "F");
     if(act==="cancel") return cancelTest(iid);
+    if(act==="recall") return recallStudent(iid);
     if(act==="close") return closeModal();
     if(act==="delatt"){
       const at = attempts.find(x=>x.id===a.dataset.aid); if(!at) return;
@@ -3183,7 +3203,7 @@ function startData(){
 boot();
 
 /* ---------- "new version available" check (GitHub Pages caches pages for a few minutes) ---------- */
-const BUILD = "20261201162409";
+const BUILD = "20261201175050";
 function checkVersion(){
   if(window.__testDb) return;
   fetch("version.json?t=" + Date.now(), {cache: "no-store"}).then(r=>r.ok? r.json() : null).then(v=>{
