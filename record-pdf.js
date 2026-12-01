@@ -130,7 +130,7 @@ function statsPage(doc, o){
     didParseCell: d => { if(d.section==="body" && d.column.index===2){ if(d.cell.raw==="PASS") d.cell.styles.textColor=[19,115,51]; if(d.cell.raw==="FAIL") d.cell.styles.textColor=[179,38,30]; } }
   });
   doc.setFontSize(8); doc.setTextColor(120);
-  doc.text(doc.splitTextToSize(clean(`Final score = score after the retest penalty (10% per retest, compounding: 2nd attempt x0.9, 3rd x0.81). Each skill's sheet follows, attempts side by side. Exported ${new Date().toLocaleString()}.`), W - 2*M), M, H - 38);
+  doc.text(doc.splitTextToSize(clean(`Final score = score after the retest penalty (10% per retest, compounding: 2nd attempt x0.9, 3rd x0.81), rounded to a whole number. Each skill's sheet follows, attempts side by side. Exported ${new Date().toLocaleString()}.`), W - 2*M), M, H - 38);
   doc.setTextColor(0);
 }
 
@@ -139,7 +139,7 @@ const ORD = ["1st", "2nd", "3rd", "4th", "5th"];
 /* Retest penalty: 10% off the score for each retest, compounding (2nd x0.9, 3rd x0.81). */
 const PENALTY = 0.10;
 function factor(no){ return Math.pow(1 - PENALTY, Math.max(0, no - 1)); }
-function finalScore(score, no){ return score==null ? null : Math.round(score * factor(no) * 10) / 10; }
+function finalScore(score, no){ return score==null ? null : Math.round(score * factor(no)); }   // whole points; .5 and up rounds up
 function num(x){ return x==null ? "" : (Math.round(x*10)/10).toString(); }
 function penaltyTxt(no){ return no<=1 ? "-" : `-${num((1 - factor(no)) * 100)}%`; }
 /* Text that may be shortened so a skill always fits on one page. */
