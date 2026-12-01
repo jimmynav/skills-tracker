@@ -209,11 +209,14 @@ function drawMulti(doc, sheet, atts, o, fs, lim){
 
   // the sheet: Possible Points + one Points Awarded column per attempt
   const rows = multiBody(sheet, atts, lim);
-  const awW = n===1 ? Math.max(52, fs*7) : Math.max(38, fs*4.8);
-  const colStyles = {1:{cellWidth:Math.max(44, fs*6.2), halign:"center"}};
-  atts.forEach((a,c)=>{ colStyles[2+c] = {cellWidth:awW, halign:"center", fontStyle:"bold"}; });
+  // narrow score columns so the step text and notes get the width
+  const awW = n===1 ? Math.max(30, fs*4.2) : Math.max(22, fs*3.2);
+  const tight = {top:1.5*s*pd, bottom:1.5*s*pd, left:1, right:1};
+  const colStyles = {1:{cellWidth:Math.max(36, fs*5.2), halign:"center", cellPadding:tight}};
+  atts.forEach((a,c)=>{ colStyles[2+c] = {cellWidth:awW, halign:"center", fontStyle:"bold", cellPadding:tight}; });
   const headRows = n===1 ? [["", "Possible Points", "Points Awarded"]]
     : [[{content:"", rowSpan:2}, {content:"Possible Points", rowSpan:2}, {content:"Points Awarded", colSpan:n}], atts.map(a=>ORD[a.no-1])];
+  if(n===1) headRows[0][1] = "Possible"; if(n===1) headRows[0][2] = "Awarded";
   doc.autoTable({ startY: y, head: headRows, body: rows.map(r=>r.cells), theme:"grid", margin:{left:M,right:M},
     styles:{font:"helvetica", fontSize:fs, cellPadding:{top:1.5*s*pd,bottom:1.5*s*pd,left:4,right:4}, lineColor:0, lineWidth:0.5, textColor:0, valign:"middle"},
     headStyles:{fillColor:false, textColor:0, fontStyle:"bold", halign:"center", valign:"middle", fontSize:fs-0.5},
@@ -222,7 +225,7 @@ function drawMulti(doc, sheet, atts, o, fs, lim){
       if(k==="h"){ d.cell.styles.fillColor=[232,232,232]; d.cell.styles.fontStyle="bold"; }
       if(k==="note"){ d.cell.styles.fontStyle="italic"; d.cell.styles.fontSize=fs-0.5; }
       if(k==="total" || k==="final") d.cell.styles.fontStyle="bold";
-      if(k==="pen"){ d.cell.styles.fontStyle="italic"; if(d.column.index>=2 && d.cell.raw!=="-") d.cell.styles.textColor = RED; }
+      if(k==="pen"){ d.cell.styles.fontStyle="italic"; if(d.column.index>=2){ d.cell.styles.fontSize = fs-1; if(d.cell.raw!=="-") d.cell.styles.textColor = RED; } }
       if(k==="final"){ d.cell.styles.fillColor=[238,244,255]; }
       if(k==="step" && d.column.index>=2 && r.miss.includes(d.column.index-2)) d.cell.styles.textColor = RED; } });
   y = doc.lastAutoTable.finalY + 6;
