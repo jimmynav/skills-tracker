@@ -10,8 +10,8 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script src="firebase-config.js"></script>
-<script src="sheets.js"></script>
+<script src="firebase-config.js?v=20261201232145"></script>
+<script src="sheets.js?v=20261201232145"></script>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
 <style>
 /* Layout: header with tabs; Testing view is a split screen — testing floor (stations) left, student packets right. */
@@ -2911,9 +2911,9 @@ async function drivePdf(name, parent, bytes){
 }
 function loadScript(src){ return new Promise((ok, bad)=>{ const e=document.createElement("script"); e.src=src; e.onload=ok; e.onerror=()=>bad(new Error("Couldn't load "+src)); document.head.appendChild(e); }); }
 async function pdfLibs(){
-  if(!window.jspdf) await loadScript("vendor/jspdf.umd.min.js");
-  if(!(window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable)) await loadScript("vendor/jspdf.plugin.autotable.min.js");
-  if(!window.RecordPdf) await loadScript("record-pdf.js");
+  if(!window.jspdf) await loadScript("vendor/jspdf.umd.min.js?v="+BUILD);
+  if(!(window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable)) await loadScript("vendor/jspdf.plugin.autotable.min.js?v="+BUILD);
+  if(!window.RecordPdf) await loadScript("record-pdf.js?v="+BUILD);   // versioned so a browser never keeps an old PDF maker
 }
 function initialsOf(name){ const w = String(name||"").replace(/[^A-Za-z\s'-]/g," ").trim().split(/\s+/).filter(Boolean); return w.map(x=>x[0].toUpperCase()).join("").slice(0,3); }
 /* Everything the PDF needs for one student, worked out here so record-pdf.js stays a pure layout file. */
@@ -3209,7 +3209,7 @@ function startData(){
 boot();
 
 /* ---------- "new version available" check (GitHub Pages caches pages for a few minutes) ---------- */
-const BUILD = "20261201231620";
+const BUILD = "20261201232145";
 function checkVersion(){
   if(window.__testDb) return;
   fetch("version.json?t=" + Date.now(), {cache: "no-store"}).then(r=>r.ok? r.json() : null).then(v=>{
