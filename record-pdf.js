@@ -180,6 +180,7 @@ function multiBody(sheet, atts, lim){
 }
 function drawMulti(doc, sheet, atts, o, fs, lim){
   lim = lim || {};
+  const pd = lim.pad || 1;   // extra row padding, used to fill the page when the type is already as big as allowed
   const s = fs/8, n = atts.length;
   let y = M - 8;
   doc.setFont("helvetica","bold"); doc.setFontSize(7*s+1); doc.setTextColor(0);
@@ -200,21 +201,21 @@ function drawMulti(doc, sheet, atts, o, fs, lim){
       .concat(sheet.scenario ? [clean(sh.scenario||"")] : []).concat([a.result==="P"?"PASS":"FAIL"]);
   });
   doc.autoTable({ startY: y, head:[head], body, theme:"grid", margin:{left:M,right:M},
-    styles:{font:"helvetica", fontSize:fs-0.5, cellPadding:{top:1.4*s,bottom:1.4*s,left:3,right:3}, lineColor:150, lineWidth:0.4, textColor:0, valign:"middle"},
+    styles:{font:"helvetica", fontSize:fs-0.5, cellPadding:{top:1.4*s*pd,bottom:1.4*s*pd,left:3,right:3}, lineColor:150, lineWidth:0.4, textColor:0, valign:"middle"},
     headStyles:{fillColor:[240,240,240], textColor:0, fontStyle:"bold", fontSize:fs-1},
-    columnStyles:{0:{cellWidth:38, fontStyle:"bold"}},
+    columnStyles:{0:{cellWidth:Math.max(38, fs*5.6), fontStyle:"bold"}},
     didParseCell: d => { if(d.section==="body" && (d.cell.raw==="PASS" || d.cell.raw==="FAIL")){ d.cell.styles.fontStyle="bold"; d.cell.styles.textColor = d.cell.raw==="PASS" ? GREEN : RED; } } });
   y = doc.lastAutoTable.finalY + 5;
 
   // the sheet: Possible Points + one Points Awarded column per attempt
   const rows = multiBody(sheet, atts, lim);
-  const awW = n===1 ? 52 : 38;
-  const colStyles = {1:{cellWidth:44, halign:"center"}};
+  const awW = n===1 ? Math.max(52, fs*7) : Math.max(38, fs*4.8);
+  const colStyles = {1:{cellWidth:Math.max(44, fs*6.2), halign:"center"}};
   atts.forEach((a,c)=>{ colStyles[2+c] = {cellWidth:awW, halign:"center", fontStyle:"bold"}; });
   const headRows = n===1 ? [["", "Possible Points", "Points Awarded"]]
     : [[{content:"", rowSpan:2}, {content:"Possible Points", rowSpan:2}, {content:"Points Awarded", colSpan:n}], atts.map(a=>ORD[a.no-1])];
   doc.autoTable({ startY: y, head: headRows, body: rows.map(r=>r.cells), theme:"grid", margin:{left:M,right:M},
-    styles:{font:"helvetica", fontSize:fs, cellPadding:{top:1.5*s,bottom:1.5*s,left:4,right:4}, lineColor:0, lineWidth:0.5, textColor:0, valign:"middle"},
+    styles:{font:"helvetica", fontSize:fs, cellPadding:{top:1.5*s*pd,bottom:1.5*s*pd,left:4,right:4}, lineColor:0, lineWidth:0.5, textColor:0, valign:"middle"},
     headStyles:{fillColor:false, textColor:0, fontStyle:"bold", halign:"center", valign:"middle", fontSize:fs-0.5},
     columnStyles: colStyles,
     didParseCell: d => { if(d.section!=="body") return; const r = rows[d.row.index], k = r.kind;
@@ -231,7 +232,7 @@ function drawMulti(doc, sheet, atts, o, fs, lim){
   if(lim.critMarkedOnly){ const marked = critBody.filter(r=>r.slice(1).includes("X")); critBody = marked.concat([[{content:`${sheet.critical.length - marked.length} other critical criteria: none marked on any attempt`, styles:{fontStyle:"italic", textColor:90}}, ...atts.map(()=>"")]]); }
   const critCols = {}; atts.forEach((a,c)=>{ critCols[1+c] = {cellWidth:awW, halign:"center", fontStyle:"bold", textColor:RED}; });
   doc.autoTable({ startY: y, head:[["CRITICAL CRITERIA", ...atts.map(a=>ORD[a.no-1])]], body: critBody, theme:"grid", margin:{left:M,right:M},
-    styles:{font:"helvetica", fontSize:fs-0.5, cellPadding:{top:0.9*s,bottom:0.9*s,left:4,right:4}, lineColor:180, lineWidth:0.3, textColor:0},
+    styles:{font:"helvetica", fontSize:fs-0.5, cellPadding:{top:0.9*s*pd,bottom:0.9*s*pd,left:4,right:4}, lineColor:180, lineWidth:0.3, textColor:0},
     headStyles:{fontStyle:"bold", fontSize:fs, fillColor:false, textColor:0, lineColor:180},
     columnStyles: critCols,
     didParseCell: d => { if(d.section==="body" && d.column.index===0 && critBody[d.row.index].slice(1).includes("X")){ d.cell.styles.fontStyle="bold"; d.cell.styles.textColor=RED; } } });
@@ -262,22 +263,44 @@ function drawMulti(doc, sheet, atts, o, fs, lim){
   doc.setTextColor(0);
   return y;
 }
-/* Each skill must fit on ONE page. Try smaller type first; if it still doesn't fit at 5.5 pt, shorten long notes
-   step by step, then list only the critical criteria that were marked. */
+/* Each skill must fit on ONE page and should fill it.
+   1. Find the largest type size (5.5 to 10.5 pt) that fits, to a tenth of a point.
+   2. If there's still room at the bottom, spread the rows out (more padding) until the page is full.
+   3. If even 5.5 pt doesn't fit, shorten long notes step by step, then list only the marked critical criteria. */
+const BOTTOM = H - 34;
+function fits(sheet, atts, o, fs, lim){
+  const { jsPDF } = window.jspdf, t = new jsPDF({unit:"pt", format:"letter"});
+  const endY = drawMulti(t, sheet, atts, o, fs, lim);
+  return t.getNumberOfPages()===1 && endY <= BOTTOM ? endY : null;
+}
 function sheetPage(doc, sheet, atts, o){
-  const { jsPDF } = window.jspdf;
-  const tries = [9, 8.5, 8, 7.5, 7, 6.5, 6, 5.5].map(fs=>({fs, lim:{}}))
-    .concat([{notes:240, boxes:400}, {notes:120, boxes:220}, {notes:60, boxes:120}, {notes:0, boxes:60}].map(l=>({fs:5.5, lim:l})))
-    .concat([{fs:5.5, lim:{notes:0, boxes:60, critMarkedOnly:true}}, {fs:5, lim:{notes:0, boxes:0, critMarkedOnly:true}}]);
-  let pick = tries[tries.length-1];
-  for(const tr of tries){
-    const t = new jsPDF({unit:"pt", format:"letter"});
-    const endY = drawMulti(t, sheet, atts, o, tr.fs, tr.lim);
-    if(t.getNumberOfPages()===1 && endY <= H - 34){ pick = tr; break; }
+  let fs = null, lim = {};
+  const MIN = 5.5, MAX = 10.5;
+  if(fits(sheet, atts, o, MAX, lim)!=null) fs = MAX;
+  else if(fits(sheet, atts, o, MIN, lim)!=null){
+    let lo = MIN, hi = MAX;                       // lo fits, hi doesn't
+    for(let k=0; k<7; k++){ const mid = (lo+hi)/2; if(fits(sheet, atts, o, mid, lim)!=null) lo = mid; else hi = mid; }
+    fs = Math.floor(lo*10)/10;
+  } else {
+    const steps = [{notes:240, boxes:400}, {notes:120, boxes:220}, {notes:60, boxes:120}, {notes:0, boxes:60}, {notes:0, boxes:60, critMarkedOnly:true}, {notes:0, boxes:0, critMarkedOnly:true}];
+    lim = steps[steps.length-1];
+    for(const st of steps) if(fits(sheet, atts, o, MIN, st)!=null){ lim = st; break; }
+    fs = MIN;
+    let lo = MIN, hi = MAX;                       // with notes shortened, the type may be able to grow again
+    for(let k=0; k<6; k++){ const mid = (lo+hi)/2; if(fits(sheet, atts, o, mid, lim)!=null) lo = mid; else hi = mid; }
+    fs = Math.floor(lo*10)/10;
+  }
+  // fill leftover space with row padding
+  const endY = fits(sheet, atts, o, fs, lim);
+  if(endY!=null && BOTTOM - endY > 12){
+    let lo = 1, hi = 4;
+    if(fits(sheet, atts, o, fs, Object.assign({}, lim, {pad:hi}))!=null) lo = hi;
+    else for(let k=0; k<6; k++){ const mid = (lo+hi)/2; if(fits(sheet, atts, o, fs, Object.assign({}, lim, {pad:mid}))!=null) lo = mid; else hi = mid; }
+    lim = Object.assign({}, lim, {pad: lo});
   }
   doc.addPage();
   const before = doc.getNumberOfPages();
-  drawMulti(doc, sheet, atts, o, pick.fs, pick.lim);
+  drawMulti(doc, sheet, atts, o, fs, lim);
   while(doc.getNumberOfPages() > before) doc.deletePage(doc.getNumberOfPages());   // never let a skill spill onto a 2nd page
 }
 
