@@ -656,8 +656,12 @@ function editNote(i){
     <textarea class="txt" id="nTxt" maxlength="400" placeholder="e.g. Student said goggles but no gloves">${esc(cur)}</textarea>
     <div style="display:flex;gap:10px">${cur?`<button class="btn" id="nDel">Delete</button>`:""}<button class="btn" id="nNo" style="flex:1">Cancel</button><button class="btn primary" id="nGo" style="flex:1">Save note</button></div>`);
   if(!tags.length || form.tEnd) setTimeout(()=>{ const t=$("nTxt"); if(t){ t.focus(); t.setSelectionRange(t.value.length,t.value.length); } }, 50);   // don't pop the keyboard mid-test when tags are there
-  $("nNo").onclick = closeSheet;
-  const save = v => { form.itemNotes = Object.assign({}, form.itemNotes); if(v) form.itemNotes[i] = v; else delete form.itemNotes[i]; saveDraft(); closeSheet(); render(); };
+  const put = v => { form.itemNotes = Object.assign({}, form.itemNotes); if(v) form.itemNotes[i] = v; else delete form.itemNotes[i]; saveDraft(); };
+  const save = v => { put(v); sheetOnDismiss = null; closeSheet(); render(); };
+  // saved as they type, and saved when they tap outside the box to look back at the candidate
+  $("nTxt").addEventListener("input", e=>put(e.target.value.trim()));
+  sheetOnDismiss = ()=>{ const v = $("nTxt").value.trim(); save(v); if(v!==cur) miniToast(v? "Note saved" : "Note removed"); };
+  $("nNo").onclick = ()=>save(cur);   // Cancel puts back what was there before
   $("nGo").onclick = ()=>save($("nTxt").value.trim());
   for(const b of document.querySelectorAll("#m [data-tag]")) b.onclick = ()=>{
     const t = tags[+b.dataset.tag], parts = cur ? cur.split(" · ").filter(Boolean) : [];
@@ -670,9 +674,10 @@ function editNote(i){
 /* ---------- small UI helpers ---------- */
 function miniToast(t){ let el = $("miniToast"); if(!el){ el = document.createElement("div"); el.id = "miniToast"; el.style.cssText = "position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:8px 14px;border-radius:999px;font-size:14px;z-index:30"; document.body.appendChild(el); }
   el.textContent = t; el.hidden = false; clearTimeout(el._t); el._t = setTimeout(()=>{ el.hidden = true; }, 4000); }
-function openSheet(html){ $("m").innerHTML = html; $("mBg").hidden = false; }
+let sheetOnDismiss = null;   // what tapping outside a sheet does (the note editor saves); null = just close
+function openSheet(html){ sheetOnDismiss = null; $("m").innerHTML = html; $("mBg").hidden = false; }
 function closeSheet(){ $("mBg").hidden = true; }
-$("mBg").addEventListener("click", e=>{ if(e.target===$("mBg")) closeSheet(); });
+$("mBg").addEventListener("click", e=>{ if(e.target!==$("mBg")) return; const f = sheetOnDismiss; sheetOnDismiss = null; if(f) f(); else closeSheet(); });
 let flashT = null;
 function flash(t){ openSheet(`<div class="warn">${esc(t)}</div><button class="btn" onclick="document.getElementById('mBg').hidden=true">OK</button>`); }
 function tick(){
@@ -694,7 +699,7 @@ setInterval(tick, 1000);
 boot();
 
 /* ---------- "new version available" check (GitHub Pages caches pages for a few minutes) ---------- */
-const BUILD = "20261201225936";
+const BUILD = "20261201230421";
 function checkVersion(){
   if(window.__testDb) return;
   fetch("version.json?t=" + Date.now(), {cache: "no-store"}).then(r=>r.ok? r.json() : null).then(v=>{
