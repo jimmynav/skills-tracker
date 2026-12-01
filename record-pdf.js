@@ -47,16 +47,16 @@ function coverPage(doc, o){
     const row = [(indent?"    ":"") + clean(k.name)];
     for(let i=0;i<3;i++){ const a = r.list[i]; row.push("", "", a ? o.initials(a) : ""); }
     const passA = r.list.find(a=>a.result==="P");
-    row.push(passA && passA.score!=null ? String(passA.score) : "", used ? String(o.possible(k.id)) : String(o.possible(k.id)));
+    row.push(passA && passA.score!=null ? num(finalScore(passA.score, passA.no)) : "", String(o.possible(k.id)));
     body.push(row); meta.push({kind:"skill", r, used});
   };
   o.core.forEach(k=>addSkill(k, false));
   body.push([{content:"Random Skills:", colSpan:12, styles:{fontStyle:"bold"}}]); meta.push({kind:"label"});
   o.pool.forEach(k=>addSkill(k, true));
   const totPossible = o.activeIds.reduce((n,id)=>n+o.possible(id),0);
-  const totPass = o.activeIds.reduce((n,id)=>{ const r=o.records[id]; const p = r && r.list.find(a=>a.result==="P"); return n + (p && p.score!=null ? p.score : 0); }, 0);
+  const totPass = o.activeIds.reduce((n,id)=>{ const r=o.records[id]; const p = r && r.list.find(a=>a.result==="P"); return n + (p && p.score!=null ? finalScore(p.score, p.no) : 0); }, 0);
   const allPassed = o.activeIds.every(id=>{ const r=o.records[id]; return r && r.list.some(a=>a.result==="P"); });
-  body.push([{content:"", colSpan:10, styles:{lineWidth:0}}, allPassed && totPass ? String(totPass) : "", String(totPossible)]); meta.push({kind:"total"});
+  body.push([{content:"", colSpan:10, styles:{lineWidth:0}}, allPassed && totPass ? num(totPass) : "", String(totPossible)]); meta.push({kind:"total"});
 
   const head = [[
     {content:"", rowSpan:2, styles:{lineWidth:0}},
@@ -115,29 +115,37 @@ function statsPage(doc, o){
     const r = o.records[k.id] || {list:[]};
     const used = o.activeIds.includes(k.id) || r.list.length;
     if(!used) continue;
-    if(!r.list.length){ body.push([clean(k.short||k.name), {content:"Not tested", colSpan:7, styles:{textColor:120, fontStyle:"italic"}}]); continue; }
+    if(!r.list.length){ body.push([clean(k.short||k.name), {content:"Not tested", colSpan:8, styles:{textColor:120, fontStyle:"italic"}}]); continue; }
     r.list.forEach((a,i)=>{
       const crit = a.critCount ? `${a.critCount} critical` : "";
       body.push([i===0 ? {content:clean(k.short||k.name), rowSpan:r.list.length, styles:{fontStyle:"bold", valign:"top"}} : null,
-        String(i+1), a.result==="P"?"PASS":"FAIL", clean(a.examiner), fmtDate(a.at), a.score!=null ? `${a.score}/${o.possible(k.id)}` : "-", a.activeMs!=null ? dur(a.activeMs) : "-", [crit, a.missed!=null ? `${a.missed} missed` : ""].filter(Boolean).join(", ") || (a.sheet? "" : "No sheet")].filter(c=>c!==null));
+        String(i+1), a.result==="P"?"PASS":"FAIL", clean(a.examiner), fmtDate(a.at), a.score!=null ? `${a.score}/${o.possible(k.id)}` : "-", a.result==="P" && a.score!=null ? num(finalScore(a.score, a.no)) + (a.no>1 ? ` (-${num((1-factor(a.no))*100)}%)` : "") : "", a.activeMs!=null ? dur(a.activeMs) : "-", [crit, a.missed!=null ? `${a.missed} missed` : ""].filter(Boolean).join(", ") || (a.sheet? "" : "No sheet")].filter(c=>c!==null));
     });
   }
   doc.autoTable({
-    startY: 162, head:[["Skill","Try","Result","Examiner","Date","Score","Test time","Notes"]], body, theme:"grid", margin:{left:M,right:M},
+    startY: 162, head:[["Skill","Try","Result","Examiner","Date","Score","Final score","Test time","Notes"]], body, theme:"grid", margin:{left:M,right:M},
     styles:{font:"helvetica", fontSize:9, cellPadding:4, lineColor:200, lineWidth:0.5, textColor:20},
     headStyles:{fillColor:[240,242,246], textColor:20, fontStyle:"bold"},
-    columnStyles:{1:{halign:"center", cellWidth:28}, 2:{fontStyle:"bold", cellWidth:44}, 5:{halign:"center"}, 6:{halign:"center"}},
+    columnStyles:{1:{halign:"center", cellWidth:28}, 2:{fontStyle:"bold", cellWidth:44}, 5:{halign:"center"}, 6:{halign:"center", fontStyle:"bold"}, 7:{halign:"center"}},
     didParseCell: d => { if(d.section==="body" && d.column.index===2){ if(d.cell.raw==="PASS") d.cell.styles.textColor=[19,115,51]; if(d.cell.raw==="FAIL") d.cell.styles.textColor=[179,38,30]; } }
   });
   doc.setFontSize(8); doc.setTextColor(120);
-  doc.text(clean(`Each skill's sheet follows, with every attempt side by side. Exported ${new Date().toLocaleString()}.`), M, H - 30);
+  doc.text(doc.splitTextToSize(clean(`Final score = score after the retest penalty (10% per retest, compounding: 2nd attempt x0.9, 3rd x0.81). Each skill's sheet follows, attempts side by side. Exported ${new Date().toLocaleString()}.`), W - 2*M), M, H - 38);
   doc.setTextColor(0);
 }
 
 /* ---------- one page per skill: NREMT sheet with every attempt side by side ---------- */
 const ORD = ["1st", "2nd", "3rd", "4th", "5th"];
+/* Retest penalty: 10% off the score for each retest, compounding (2nd x0.9, 3rd x0.81). */
+const PENALTY = 0.10;
+function factor(no){ return Math.pow(1 - PENALTY, Math.max(0, no - 1)); }
+function finalScore(score, no){ return score==null ? null : Math.round(score * factor(no) * 10) / 10; }
+function num(x){ return x==null ? "" : (Math.round(x*10)/10).toString(); }
+function penaltyTxt(no){ return no<=1 ? "-" : `-${num((1 - factor(no)) * 100)}%`; }
+/* Text that may be shortened so a skill always fits on one page. */
+function cut(t, max){ t = clean(t); return max==null || t.length<=max ? t : (max<=0 ? "" : t.slice(0, max).replace(/\s+\S*$/, "") + "... (full text in the tracker)"); }
 const RED = [179,38,30], GREEN = [19,115,51];
-function multiBody(sheet, atts){
+function multiBody(sheet, atts, lim){
   const K = window.SheetKit, rows = [], n = atts.length;
   const mk = a => (a.sheet && a.sheet.marks) || {};
   sheet.rows.forEach((r,i)=>{
@@ -153,7 +161,7 @@ function multiBody(sheet, atts){
     }
     if(r.choose) t += "\n" + atts.map(a=>{ const m = mk(a), picked = r.opts.filter(op=>m["r"+i+"."+op]).map(clean);
         return (n>1? ORD[a.no-1]+": " : "") + (a.sheet? (picked.join(", ") || "none") : "n/a"); }).join("\n");
-    for(const a of atts){ const nt = a.sheet && (a.sheet.itemNotes||{})[i]; if(nt) t += `\nNote${n>1? " ("+ORD[a.no-1]+")" : ""}: ${clean(nt)}`; }
+    if(lim.notes!==0) for(const a of atts){ const nt = a.sheet && (a.sheet.itemNotes||{})[i]; if(nt) t += `\nNote${n>1? " ("+ORD[a.no-1]+")" : ""}: ${cut(nt, lim.notes)}`; }
     const cells = [t, String(K.rowMax(r))], miss = [];
     atts.forEach((a,c)=>{
       if(!a.sheet){ cells.push("-"); return; }
@@ -164,9 +172,14 @@ function multiBody(sheet, atts){
     rows.push({kind:"step", miss, cells});
   });
   rows.push({kind:"total", cells:[{content:"TOTAL", styles:{halign:"right"}}, String(K.sheetTotal(sheet)), ...atts.map(a=>a.sheet? String(K.sheetScore(sheet, mk(a))) : "-")]});
+  if(atts.some(a=>a.no>1)){
+    rows.push({kind:"pen", cells:[{content:"Retest penalty (10% per retest, compounding)", styles:{halign:"right"}}, "", ...atts.map(a=>penaltyTxt(a.no))]});
+    rows.push({kind:"final", cells:[{content:"FINAL SCORE", styles:{halign:"right"}}, "", ...atts.map(a=>a.sheet? num(finalScore(K.sheetScore(sheet, mk(a)), a.no)) : "-")]});
+  }
   return rows;
 }
-function drawMulti(doc, sheet, atts, o, fs){
+function drawMulti(doc, sheet, atts, o, fs, lim){
+  lim = lim || {};
   const s = fs/8, n = atts.length;
   let y = M - 8;
   doc.setFont("helvetica","bold"); doc.setFontSize(7*s+1); doc.setTextColor(0);
@@ -194,7 +207,7 @@ function drawMulti(doc, sheet, atts, o, fs){
   y = doc.lastAutoTable.finalY + 5;
 
   // the sheet: Possible Points + one Points Awarded column per attempt
-  const rows = multiBody(sheet, atts);
+  const rows = multiBody(sheet, atts, lim);
   const awW = n===1 ? 52 : 38;
   const colStyles = {1:{cellWidth:44, halign:"center"}};
   atts.forEach((a,c)=>{ colStyles[2+c] = {cellWidth:awW, halign:"center", fontStyle:"bold"}; });
@@ -207,12 +220,15 @@ function drawMulti(doc, sheet, atts, o, fs){
     didParseCell: d => { if(d.section!=="body") return; const r = rows[d.row.index], k = r.kind;
       if(k==="h"){ d.cell.styles.fillColor=[232,232,232]; d.cell.styles.fontStyle="bold"; }
       if(k==="note"){ d.cell.styles.fontStyle="italic"; d.cell.styles.fontSize=fs-0.5; }
-      if(k==="total") d.cell.styles.fontStyle="bold";
+      if(k==="total" || k==="final") d.cell.styles.fontStyle="bold";
+      if(k==="pen"){ d.cell.styles.fontStyle="italic"; if(d.column.index>=2 && d.cell.raw!=="-") d.cell.styles.textColor = RED; }
+      if(k==="final"){ d.cell.styles.fillColor=[238,244,255]; }
       if(k==="step" && d.column.index>=2 && r.miss.includes(d.column.index-2)) d.cell.styles.textColor = RED; } });
   y = doc.lastAutoTable.finalY + 6;
 
   // critical criteria with a column per attempt
-  const critBody = sheet.critical.map((c,i)=>[clean(c), ...atts.map(a=> a.sheet ? ((a.sheet.critical||[]).includes(i) ? "X" : "") : "-")]);
+  let critBody = sheet.critical.map((c,i)=>[clean(c), ...atts.map(a=> a.sheet ? ((a.sheet.critical||[]).includes(i) ? "X" : "") : "-")]);
+  if(lim.critMarkedOnly){ const marked = critBody.filter(r=>r.slice(1).includes("X")); critBody = marked.concat([[{content:`${sheet.critical.length - marked.length} other critical criteria: none marked on any attempt`, styles:{fontStyle:"italic", textColor:90}}, ...atts.map(()=>"")]]); }
   const critCols = {}; atts.forEach((a,c)=>{ critCols[1+c] = {cellWidth:awW, halign:"center", fontStyle:"bold", textColor:RED}; });
   doc.autoTable({ startY: y, head:[["CRITICAL CRITERIA", ...atts.map(a=>ORD[a.no-1])]], body: critBody, theme:"grid", margin:{left:M,right:M},
     styles:{font:"helvetica", fontSize:fs-0.5, cellPadding:{top:0.9*s,bottom:0.9*s,left:4,right:4}, lineColor:180, lineWidth:0.3, textColor:0},
@@ -226,8 +242,8 @@ function drawMulti(doc, sheet, atts, o, fs){
     const sh = a.sheet, label = `${ORD[a.no-1]} attempt · ${a.result==="P"?"PASS":"FAIL"}${a.examiner? "\n"+clean(a.examiner) : ""}`;
     if(!sh) return [label, "No digital sheet for this attempt."];
     const parts = [];
-    if((sh.critical||[]).length) parts.push("Rationale for critical criteria: " + clean(sh.criticalNotes || "(none written)"));
-    parts.push("Examiner notes: " + clean(sh.notes || "(none)"));
+    if((sh.critical||[]).length) parts.push("Rationale for critical criteria: " + (sh.criticalNotes ? cut(sh.criticalNotes, lim.boxes) : "(none written)"));
+    parts.push("Examiner notes: " + (sh.notes ? cut(sh.notes, lim.boxes) || "(shortened, see the tracker)" : "(none)"));
     return [label, parts.join("\n")];
   });
   doc.autoTable({ startY: y, body: boxes.map(([l,v],c)=>[{content:l, styles:{fontStyle:"bold", textColor: atts[c].result==="P"? GREEN : RED}}, v]), theme:"grid", margin:{left:M,right:M},
@@ -241,22 +257,29 @@ function drawMulti(doc, sheet, atts, o, fs){
   for(const a of atts){ const t = `${ORD[a.no-1]} ${a.result==="P"?"PASS":"FAIL"}`; doc.setTextColor(...(a.result==="P"? GREEN : RED)); doc.text(t, x, y); x += doc.getTextWidth(t) + 14; }
   doc.setTextColor(0); doc.setFont("helvetica","normal");
   doc.setFontSize(6.5); doc.setTextColor(90);
-  if(atts.some(a=>a.sheet && Object.keys(a.sheet.markAt||{}).length)) doc.text("Small times under a score: when the examiner checked that step, on the test clock.", M, H - 27);
+  if(atts.some(a=>a.sheet && Object.keys(a.sheet.markAt||{}).length)) doc.text("Small times under a score: when the examiner checked that step, on the test clock." + (lim.notes!=null || lim.boxes!=null ? "  Some notes were shortened to keep this skill on one page; full text is in the tracker." : ""), M, H - 27);
+  else if(lim.notes!=null || lim.boxes!=null) doc.text("Some notes were shortened to keep this skill on one page; full text is in the tracker.", M, H - 27);
   doc.text(`${sheet.code} · Form content © National Registry of Emergency Medical Technicians, Inc., Columbus, OH. Reproduced for non-commercial educational use.`, M, H - 18);
   doc.setTextColor(0);
   return y;
 }
+/* Each skill must fit on ONE page. Try smaller type first; if it still doesn't fit at 5.5 pt, shorten long notes
+   step by step, then list only the critical criteria that were marked. */
 function sheetPage(doc, sheet, atts, o){
   const { jsPDF } = window.jspdf;
-  const sizes = [9, 8.5, 8, 7.5, 7, 6.5, 6, 5.5, 5];
-  let pick = sizes[sizes.length-1];
-  for(const fs of sizes){       // shrink until the whole sheet fits on one page
+  const tries = [9, 8.5, 8, 7.5, 7, 6.5, 6, 5.5].map(fs=>({fs, lim:{}}))
+    .concat([{notes:240, boxes:400}, {notes:120, boxes:220}, {notes:60, boxes:120}, {notes:0, boxes:60}].map(l=>({fs:5.5, lim:l})))
+    .concat([{fs:5.5, lim:{notes:0, boxes:60, critMarkedOnly:true}}, {fs:5, lim:{notes:0, boxes:0, critMarkedOnly:true}}]);
+  let pick = tries[tries.length-1];
+  for(const tr of tries){
     const t = new jsPDF({unit:"pt", format:"letter"});
-    const endY = drawMulti(t, sheet, atts, o, fs);
-    if(t.getNumberOfPages()===1 && endY <= H - 34){ pick = fs; break; }
+    const endY = drawMulti(t, sheet, atts, o, tr.fs, tr.lim);
+    if(t.getNumberOfPages()===1 && endY <= H - 34){ pick = tr; break; }
   }
   doc.addPage();
-  drawMulti(doc, sheet, atts, o, pick);
+  const before = doc.getNumberOfPages();
+  drawMulti(doc, sheet, atts, o, pick.fs, pick.lim);
+  while(doc.getNumberOfPages() > before) doc.deletePage(doc.getNumberOfPages());   // never let a skill spill onto a 2nd page
 }
 
 /* o: {student, name, semester, lab, core, pool, skills, activeIds, records:{skillId:{list:[att]}}, possible(id), initials(att)}
