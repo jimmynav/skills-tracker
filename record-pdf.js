@@ -165,8 +165,8 @@ function multiBody(sheet, atts, lim){
     const cells = [t, String(K.rowMax(r))], miss = [];
     atts.forEach((a,c)=>{
       if(!a.sheet){ cells.push("-"); return; }
-      const sc = K.rowScore(r,i,mk(a)), at = r.p && (a.sheet.markAt||{})["r"+i];
-      cells.push(String(sc) + (at!=null ? `\n${dur(at)}` : ""));
+      const sc = K.rowScore(r,i,mk(a));
+      cells.push(String(sc));
       if(sc < K.rowMax(r)) miss.push(c);
     });
     rows.push({kind:"step", miss, cells});
@@ -257,8 +257,7 @@ function drawMulti(doc, sheet, atts, o, fs, lim){
   for(const a of atts){ const t = `${ORD[a.no-1]} ${a.result==="P"?"PASS":"FAIL"}`; doc.setTextColor(...(a.result==="P"? GREEN : RED)); doc.text(t, x, y); x += doc.getTextWidth(t) + 14; }
   doc.setTextColor(0); doc.setFont("helvetica","normal");
   doc.setFontSize(6.5); doc.setTextColor(90);
-  if(atts.some(a=>a.sheet && Object.keys(a.sheet.markAt||{}).length)) doc.text("Small times under a score: when the examiner checked that step, on the test clock." + (lim.notes!=null || lim.boxes!=null ? "  Some notes were shortened to keep this skill on one page; full text is in the tracker." : ""), M, H - 27);
-  else if(lim.notes!=null || lim.boxes!=null) doc.text("Some notes were shortened to keep this skill on one page; full text is in the tracker.", M, H - 27);
+  if(lim.notes!=null || lim.boxes!=null) doc.text("Some notes were shortened to keep this skill on one page; full text is in the tracker.", M, H - 27);
   doc.text(`${sheet.code} · Form content © National Registry of Emergency Medical Technicians, Inc., Columbus, OH. Reproduced for non-commercial educational use.`, M, H - 18);
   doc.setTextColor(0);
   return y;
