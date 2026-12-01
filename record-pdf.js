@@ -130,97 +130,133 @@ function statsPage(doc, o){
     didParseCell: d => { if(d.section==="body" && d.column.index===2){ if(d.cell.raw==="PASS") d.cell.styles.textColor=[19,115,51]; if(d.cell.raw==="FAIL") d.cell.styles.textColor=[179,38,30]; } }
   });
   doc.setFontSize(8); doc.setTextColor(120);
-  doc.text(clean(`Each attempt with a digital skill sheet follows on its own page. Exported ${new Date().toLocaleString()}.`), M, H - 30);
+  doc.text(clean(`Each skill's sheet follows, with every attempt side by side. Exported ${new Date().toLocaleString()}.`), M, H - 30);
   doc.setTextColor(0);
 }
 
-/* ---------- one page per attempt: NREMT sheet ---------- */
-function sheetBody(sheet, sh){
-  const marks = sh.marks || {}, notes = sh.itemNotes || {}, at = sh.markAt || {};
-  const tm = k => at[k]!=null ? ` (${dur(at[k])})` : "";
-  const K = window.SheetKit, rows = [];
+/* ---------- one page per skill: NREMT sheet with every attempt side by side ---------- */
+const ORD = ["1st", "2nd", "3rd", "4th", "5th"];
+const RED = [179,38,30], GREEN = [19,115,51];
+function multiBody(sheet, atts){
+  const K = window.SheetKit, rows = [], n = atts.length;
+  const mk = a => (a.sheet && a.sheet.marks) || {};
   sheet.rows.forEach((r,i)=>{
-    if(r.h){ rows.push({kind:"h", cells:[{content:clean(r.h.toUpperCase()), colSpan:3}]}); return; }
-    if(r.note){ rows.push({kind:"note", cells:[{content:"NOTE: "+clean(r.note), colSpan:3}]}); return; }
-    let t = clean(r.t) + (r.p && marks["r"+i] ? tm("r"+i) : "");
-    if(r.subs) t += "\n" + r.subs.map((s,j)=>`${marks["r"+i+"."+j]?"[X]":"[  ]"} ${clean(s)}${marks["r"+i+"."+j]? tm("r"+i+"."+j) : ""}`).join("    ");
-    if(r.choose) t += "\n" + r.opts.map(op=>`${marks["r"+i+"."+op]?"[X]":"[  ]"} ${clean(op)}${marks["r"+i+"."+op]? tm("r"+i+"."+op) : ""}`).join("    ");
-    if(notes[i]) t += "\nExaminer note: " + clean(notes[i]);
-    rows.push({kind: K.rowScore(r,i,marks) < K.rowMax(r) ? "miss" : "step", cells:[t, String(K.rowMax(r)), String(K.rowScore(r,i,marks))]});
+    if(r.h){ rows.push({kind:"h", cells:[{content:clean(r.h.toUpperCase()), colSpan:2+n}]}); return; }
+    if(r.note){ rows.push({kind:"note", cells:[{content:"NOTE: "+clean(r.note), colSpan:2+n}]}); return; }
+    let t = clean(r.t);
+    if(r.subs){
+      if(n===1) t += "\n" + r.subs.map((x,j)=>`${mk(atts[0])["r"+i+"."+j]?"[X]":"[  ]"} ${clean(x)}`).join("    ");
+      else {   // several attempts: list only what was missed, and on which attempt
+        const missed = r.subs.map((x,j)=>{ const who = atts.filter(a=>a.sheet && !mk(a)["r"+i+"."+j]).map(a=>ORD[a.no-1]); return who.length ? `${clean(x)} (${who.join(", ")})` : null; }).filter(Boolean);
+        if(missed.length) t += "\nMissed: " + missed.join("; ");
+      }
+    }
+    if(r.choose) t += "\n" + atts.map(a=>{ const m = mk(a), picked = r.opts.filter(op=>m["r"+i+"."+op]).map(clean);
+        return (n>1? ORD[a.no-1]+": " : "") + (a.sheet? (picked.join(", ") || "none") : "n/a"); }).join("\n");
+    for(const a of atts){ const nt = a.sheet && (a.sheet.itemNotes||{})[i]; if(nt) t += `\nNote${n>1? " ("+ORD[a.no-1]+")" : ""}: ${clean(nt)}`; }
+    const cells = [t, String(K.rowMax(r))], miss = [];
+    atts.forEach((a,c)=>{
+      if(!a.sheet){ cells.push("-"); return; }
+      const sc = K.rowScore(r,i,mk(a)), at = r.p && (a.sheet.markAt||{})["r"+i];
+      cells.push(String(sc) + (at!=null ? `\n${dur(at)}` : ""));
+      if(sc < K.rowMax(r)) miss.push(c);
+    });
+    rows.push({kind:"step", miss, cells});
   });
-  rows.push({kind:"total", cells:[{content:"TOTAL", styles:{halign:"right"}}, String(K.sheetTotal(sheet)), String(K.sheetScore(sheet, marks))]});
+  rows.push({kind:"total", cells:[{content:"TOTAL", styles:{halign:"right"}}, String(K.sheetTotal(sheet)), ...atts.map(a=>a.sheet? String(K.sheetScore(sheet, mk(a))) : "-")]});
   return rows;
 }
-function drawSheet(doc, sheet, sh, a, o, fs){
-  const s = fs/8;                              // scale everything with the font size
+function drawMulti(doc, sheet, atts, o, fs){
+  const s = fs/8, n = atts.length;
   let y = M - 8;
   doc.setFont("helvetica","bold"); doc.setFontSize(7*s+1); doc.setTextColor(0);
   doc.text("National Registry of Emergency Medical Technicians - Emergency Medical Technician Psychomotor Examination", W/2, y, {align:"center"});
   y += 14*s+2; doc.setFontSize(11*s+2); doc.text(clean(sheet.title).toUpperCase(), W/2, y, {align:"center"});
-  y += 8;
-  doc.setFont("helvetica","normal"); doc.setFontSize(fs+0.5);
-  const metaRows = [
-    [`Candidate: ${clean(o.name)}`, `Examiner: ${clean(a.examiner)}`],
-    [`Date: ${fmtDate(sh.startedAt || a.at)}`, `Attempt: ${a.no}${a.assistant ? " · Assistant: "+clean(a.assistant) : ""}`],
-    [`Actual Time Started: ${fmtTimeOfDay(sh.startedAt)}`, `Actual Time Ended: ${fmtTimeOfDay(sh.endedAt)}`]
-  ];
-  const extra = [];
-  if(sheet.scenario) extra.push(`Scenario #: ${clean(sh.scenario||"")}`);
-  if(sh.activeMs!=null) extra.push(`Test time: ${dur(sh.activeMs)}${(sh.pauses||[]).length ? ` (clock paused ${sh.pauses.length}x, ${dur(sh.pausedMs||0)} not counted${sh.pauses.filter(p=>p.why).length? ": "+clean(sh.pauses.filter(p=>p.why).map(p=>p.why).join("; ")) : ""})` : ""}`);
-  if(extra.length) metaRows.push(extra.length===2 ? extra : [extra[0], ""]);
-  doc.autoTable({ startY: y, body: metaRows, theme:"plain", margin:{left:M,right:M},
-    styles:{font:"helvetica", fontSize:fs+0.5, cellPadding:{top:1.5*s,bottom:1.5*s,left:0,right:6}, textColor:0} });
-  y = doc.lastAutoTable.finalY + 4;
+  y += 7*s+4;
+  doc.setFont("helvetica","normal"); doc.setFontSize(fs+1);
+  doc.text(`Candidate: ${clean(o.name)}`, M, y);
+  y += 4;
 
-  const rows = sheetBody(sheet, sh);
-  doc.autoTable({ startY: y, head:[["", "Possible Points", "Points Awarded"]], body: rows.map(r=>r.cells), theme:"grid", margin:{left:M,right:M},
-    styles:{font:"helvetica", fontSize:fs, cellPadding:{top:1.6*s,bottom:1.6*s,left:4,right:4}, lineColor:0, lineWidth:0.5, textColor:0, valign:"middle"},
-    headStyles:{fillColor:false, textColor:0, fontStyle:"bold", halign:"center", fontSize:fs-0.5},
-    columnStyles:{1:{cellWidth:52, halign:"center"}, 2:{cellWidth:52, halign:"center", fontStyle:"bold"}},
-    didParseCell: d => { if(d.section!=="body") return; const k = rows[d.row.index].kind;
+  // who / when / how long for each attempt
+  const head = ["Attempt", "Date", "Examiner", "Started", "Ended", "Test time"].concat(sheet.scenario ? ["Scenario"] : []).concat(["Result"]);
+  const body = atts.map(a=>{
+    const sh = a.sheet;
+    if(!sh) return [ORD[a.no-1], fmtDate(a.at), clean(a.examiner), {content:"No digital sheet (result recorded by the lead instructor)", colSpan: sheet.scenario ? 4 : 3, styles:{fontStyle:"italic", textColor:90}}, a.result==="P"?"PASS":"FAIL"];
+    const pz = (sh.pauses||[]).length ? ` (paused ${sh.pauses.length}x${sh.pauses.filter(p=>p.why).length? ": "+clean(sh.pauses.filter(p=>p.why).map(p=>p.why).join("; ")) : ""})` : "";
+    return [ORD[a.no-1], fmtDate(sh.startedAt || a.at), clean(a.examiner) + (a.assistant? `\nAssistant: ${clean(a.assistant)}` : ""), fmtTimeOfDay(sh.startedAt), fmtTimeOfDay(sh.endedAt), (sh.activeMs!=null ? dur(sh.activeMs) : "") + pz]
+      .concat(sheet.scenario ? [clean(sh.scenario||"")] : []).concat([a.result==="P"?"PASS":"FAIL"]);
+  });
+  doc.autoTable({ startY: y, head:[head], body, theme:"grid", margin:{left:M,right:M},
+    styles:{font:"helvetica", fontSize:fs-0.5, cellPadding:{top:1.4*s,bottom:1.4*s,left:3,right:3}, lineColor:150, lineWidth:0.4, textColor:0, valign:"middle"},
+    headStyles:{fillColor:[240,240,240], textColor:0, fontStyle:"bold", fontSize:fs-1},
+    columnStyles:{0:{cellWidth:38, fontStyle:"bold"}},
+    didParseCell: d => { if(d.section==="body" && (d.cell.raw==="PASS" || d.cell.raw==="FAIL")){ d.cell.styles.fontStyle="bold"; d.cell.styles.textColor = d.cell.raw==="PASS" ? GREEN : RED; } } });
+  y = doc.lastAutoTable.finalY + 5;
+
+  // the sheet: Possible Points + one Points Awarded column per attempt
+  const rows = multiBody(sheet, atts);
+  const awW = n===1 ? 52 : 38;
+  const colStyles = {1:{cellWidth:44, halign:"center"}};
+  atts.forEach((a,c)=>{ colStyles[2+c] = {cellWidth:awW, halign:"center", fontStyle:"bold"}; });
+  const headRows = n===1 ? [["", "Possible Points", "Points Awarded"]]
+    : [[{content:"", rowSpan:2}, {content:"Possible Points", rowSpan:2}, {content:"Points Awarded", colSpan:n}], atts.map(a=>ORD[a.no-1])];
+  doc.autoTable({ startY: y, head: headRows, body: rows.map(r=>r.cells), theme:"grid", margin:{left:M,right:M},
+    styles:{font:"helvetica", fontSize:fs, cellPadding:{top:1.5*s,bottom:1.5*s,left:4,right:4}, lineColor:0, lineWidth:0.5, textColor:0, valign:"middle"},
+    headStyles:{fillColor:false, textColor:0, fontStyle:"bold", halign:"center", valign:"middle", fontSize:fs-0.5},
+    columnStyles: colStyles,
+    didParseCell: d => { if(d.section!=="body") return; const r = rows[d.row.index], k = r.kind;
       if(k==="h"){ d.cell.styles.fillColor=[232,232,232]; d.cell.styles.fontStyle="bold"; }
       if(k==="note"){ d.cell.styles.fontStyle="italic"; d.cell.styles.fontSize=fs-0.5; }
       if(k==="total") d.cell.styles.fontStyle="bold";
-      if(k==="miss" && d.column.index===2) d.cell.styles.textColor=[179,38,30]; } });
+      if(k==="step" && d.column.index>=2 && r.miss.includes(d.column.index-2)) d.cell.styles.textColor = RED; } });
   y = doc.lastAutoTable.finalY + 6;
 
-  const critSel = sh.critical || [];
-  doc.autoTable({ startY: y, head:[["CRITICAL CRITERIA"]], body: sheet.critical.map((c,i)=>[`${critSel.includes(i)?"[X]":"[  ]"}  ${clean(c)}`]), theme:"plain", margin:{left:M,right:M},
-    styles:{font:"helvetica", fontSize:fs-0.5, cellPadding:{top:0.8*s,bottom:0.8*s,left:0,right:0}, textColor:0},
-    headStyles:{fontStyle:"bold", fontSize:fs, fillColor:false},
-    didParseCell: d => { if(d.section==="body" && critSel.includes(d.row.index)){ d.cell.styles.fontStyle="bold"; d.cell.styles.textColor=[179,38,30]; } } });
-  y = doc.lastAutoTable.finalY + 4;
+  // critical criteria with a column per attempt
+  const critBody = sheet.critical.map((c,i)=>[clean(c), ...atts.map(a=> a.sheet ? ((a.sheet.critical||[]).includes(i) ? "X" : "") : "-")]);
+  const critCols = {}; atts.forEach((a,c)=>{ critCols[1+c] = {cellWidth:awW, halign:"center", fontStyle:"bold", textColor:RED}; });
+  doc.autoTable({ startY: y, head:[["CRITICAL CRITERIA", ...atts.map(a=>ORD[a.no-1])]], body: critBody, theme:"grid", margin:{left:M,right:M},
+    styles:{font:"helvetica", fontSize:fs-0.5, cellPadding:{top:0.9*s,bottom:0.9*s,left:4,right:4}, lineColor:180, lineWidth:0.3, textColor:0},
+    headStyles:{fontStyle:"bold", fontSize:fs, fillColor:false, textColor:0, lineColor:180},
+    columnStyles: critCols,
+    didParseCell: d => { if(d.section==="body" && d.column.index===0 && critBody[d.row.index].slice(1).includes("X")){ d.cell.styles.fontStyle="bold"; d.cell.styles.textColor=RED; } } });
+  y = doc.lastAutoTable.finalY + 5;
 
-  const boxes = [];
-  if(critSel.length) boxes.push(["Rationale for critical criteria:", sh.criticalNotes || ""]);
-  boxes.push(["Examiner notes:", sh.notes || ""]);
-  doc.autoTable({ startY: y, body: boxes.map(([l,v])=>[{content:l, styles:{fontStyle:"bold"}}, clean(v)]), theme:"grid", margin:{left:M,right:M},
-    styles:{font:"helvetica", fontSize:fs, cellPadding:3*s, lineColor:0, lineWidth:0.5, textColor:0, minCellHeight:18*s, valign:"top"},
-    columnStyles:{0:{cellWidth:120}} });
-  y = doc.lastAutoTable.finalY + 12*s + 2;
-  doc.setFont("helvetica","bold"); doc.setFontSize(fs+3);
-  doc.setTextColor(...(a.result==="P" ? [19,115,51] : [179,38,30]));
-  doc.text(`Result: ${a.result==="P"?"PASS":"FAIL"}`, M, y);
-  doc.setTextColor(0); doc.setFont("helvetica","normal"); doc.setFontSize(fs-0.5);
-  if(sh.approvedAt) doc.text(`Approved ${new Date(sh.approvedAt).toLocaleString()}`, M + 110, y);
+  // rationale + examiner notes, kept apart for each attempt
+  const boxes = atts.map(a=>{
+    const sh = a.sheet, label = `${ORD[a.no-1]} attempt · ${a.result==="P"?"PASS":"FAIL"}${a.examiner? "\n"+clean(a.examiner) : ""}`;
+    if(!sh) return [label, "No digital sheet for this attempt."];
+    const parts = [];
+    if((sh.critical||[]).length) parts.push("Rationale for critical criteria: " + clean(sh.criticalNotes || "(none written)"));
+    parts.push("Examiner notes: " + clean(sh.notes || "(none)"));
+    return [label, parts.join("\n")];
+  });
+  doc.autoTable({ startY: y, body: boxes.map(([l,v],c)=>[{content:l, styles:{fontStyle:"bold", textColor: atts[c].result==="P"? GREEN : RED}}, v]), theme:"grid", margin:{left:M,right:M},
+    styles:{font:"helvetica", fontSize:fs-0.5, cellPadding:2.6*s, lineColor:0, lineWidth:0.5, textColor:0, minCellHeight:16*s, valign:"top"},
+    columnStyles:{0:{cellWidth:110}} });
+  y = doc.lastAutoTable.finalY + 11*s + 2;
+
+  // results line
+  doc.setFont("helvetica","bold"); doc.setFontSize(fs+2.5);
+  let x = M; doc.setTextColor(0); doc.text("Results:", x, y); x += doc.getTextWidth("Results: ") + 2;
+  for(const a of atts){ const t = `${ORD[a.no-1]} ${a.result==="P"?"PASS":"FAIL"}`; doc.setTextColor(...(a.result==="P"? GREEN : RED)); doc.text(t, x, y); x += doc.getTextWidth(t) + 14; }
+  doc.setTextColor(0); doc.setFont("helvetica","normal");
   doc.setFontSize(6.5); doc.setTextColor(90);
-  if(Object.keys(sh.markAt||{}).length) { doc.setFontSize(6.5); doc.setTextColor(90); doc.text("Times in brackets: when the examiner checked the step, on the test clock.", M, H - 27); }
-  doc.setFontSize(6.5); doc.setTextColor(90);
+  if(atts.some(a=>a.sheet && Object.keys(a.sheet.markAt||{}).length)) doc.text("Small times under a score: when the examiner checked that step, on the test clock.", M, H - 27);
   doc.text(`${sheet.code} · Form content © National Registry of Emergency Medical Technicians, Inc., Columbus, OH. Reproduced for non-commercial educational use.`, M, H - 18);
   doc.setTextColor(0);
   return y;
 }
-function sheetPage(doc, sheet, sh, a, o){
+function sheetPage(doc, sheet, atts, o){
   const { jsPDF } = window.jspdf;
-  const sizes = [9, 8.5, 8, 7.5, 7, 6.5, 6, 5.5];
+  const sizes = [9, 8.5, 8, 7.5, 7, 6.5, 6, 5.5, 5];
   let pick = sizes[sizes.length-1];
   for(const fs of sizes){       // shrink until the whole sheet fits on one page
     const t = new jsPDF({unit:"pt", format:"letter"});
-    const endY = drawSheet(t, sheet, sh, a, o, fs);
-    if(t.getNumberOfPages()===1 && endY <= H - 30){ pick = fs; break; }
+    const endY = drawMulti(t, sheet, atts, o, fs);
+    if(t.getNumberOfPages()===1 && endY <= H - 34){ pick = fs; break; }
   }
   doc.addPage();
-  drawSheet(doc, sheet, sh, a, o, pick);
+  drawMulti(doc, sheet, atts, o, pick);
 }
 
 /* o: {student, name, semester, lab, core, pool, skills, activeIds, records:{skillId:{list:[att]}}, possible(id), initials(att)}
@@ -234,7 +270,7 @@ function buildStudentPdf(o){
   for(const k of o.skills){
     const r = o.records[k.id]; if(!r) continue;
     const sheet = window.SKILL_SHEETS[k.id];
-    for(const a of r.list) if(a.sheet && sheet) sheetPage(doc, sheet, a.sheet, a, o);
+    if(sheet && r.list.some(a=>a.sheet)) sheetPage(doc, sheet, r.list, o);   // one sheet per skill, attempts side by side
   }
   return doc.output("arraybuffer");
 }
