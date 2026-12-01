@@ -92,6 +92,32 @@ nav.tabs button[aria-selected="true"]{background:var(--accent-soft);color:var(--
 
 main{flex:1;min-height:0}
 .view{height:100%}
+.tbadge[hidden]{display:none}
+.tbadge{display:inline-block;min-width:18px;height:18px;line-height:18px;border-radius:9px;background:var(--fail);color:#fff;font-size:11px;font-weight:700;padding:0 5px;margin-left:5px;vertical-align:1px}
+.chatpage{max-width:1100px;height:100%;margin:0 auto;padding:12px 18px;display:grid;grid-template-columns:280px minmax(0,1fr);gap:14px}
+.chatlist{overflow:auto;display:grid;gap:6px;align-content:start}
+.chatitem{display:grid;grid-template-columns:1fr auto;gap:2px 8px;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 11px;cursor:pointer}
+.chatitem[aria-selected="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.chatitem .nm{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chatitem .pv{grid-column:1/-1;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chatitem .st{font-size:11px;color:var(--muted)}
+.chatitem.away{opacity:.6}
+.chatsec{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:8px 2px 0}
+.chatmain{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;min-height:0}
+.chathead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:8px}
+.chathead h2{font-size:18px}
+.chatmsgs{overflow:auto;display:flex;flex-direction:column;gap:6px;padding:4px 2px}
+.cm{max-width:72%;align-self:flex-start;background:var(--paper);border:1px solid var(--line);border-radius:12px 12px 12px 4px;padding:7px 11px;white-space:pre-wrap;word-wrap:break-word}
+.cm.me{align-self:flex-end;background:var(--accent);border-color:var(--accent);color:#fff;border-radius:12px 12px 4px 12px}
+.cm.lead{border-color:var(--accent);background:var(--accent-soft)}
+.cm .who{font-size:12px;font-weight:700;color:var(--accent);margin-bottom:1px}
+.cm .tm{font-size:11px;opacity:.7;margin-left:8px}
+.cday{align-self:center;font-size:12px;color:var(--muted);margin:6px 0}
+.chatquick{display:flex;flex-wrap:wrap;gap:6px}
+.chatquick button{border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:5px 11px;font-size:13px;cursor:pointer}
+.chatsend{display:flex;gap:8px;align-items:flex-end}
+.chatsend textarea{flex:1;min-height:44px;max-height:140px;resize:vertical}
+@media (max-width:760px){ .chatpage{grid-template-columns:1fr} }
 .view[hidden], #view-testing[hidden]{display:none}
 #view-testing{display:grid;grid-template-columns:minmax(360px,5fr) 7fr;min-height:0}
 .panel{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
@@ -379,6 +405,7 @@ textarea.txt{min-height:110px;resize:vertical}
     <button role="tab" id="tab-testing" data-tab="testing" aria-selected="true">Testing</button>
     <button role="tab" id="tab-give" data-tab="give" aria-selected="false">Give results</button>
     <button role="tab" id="tab-results" data-tab="results" aria-selected="false">Results</button>
+    <button role="tab" id="tab-chat" data-tab="chat" aria-selected="false">Chat<span class="tbadge" id="chatBadge" hidden></span></button>
     <button role="tab" id="tab-setup" data-tab="setup" aria-selected="false">Setup</button>
   </nav>
   <span class="savestate" id="saveState">Connecting…</span>
@@ -396,6 +423,7 @@ textarea.txt{min-height:110px;resize:vertical}
 <div class="banner" id="banner" hidden></div>
 <div class="pausedbar" id="pausedBar" hidden></div>
 <main>
+  <section class="view" id="view-chat" hidden><div class="chatpage" id="chatPage"></div></section>
   <section class="view" id="view-floor" hidden><div class="floorpage"><div class="fp-head" id="floorHead"></div><div id="floormap"></div></div></section>
   <section class="view" id="view-testing">
     <div class="panel">
@@ -1896,8 +1924,10 @@ async function clearSemester(){
   attempts = []; cfg.students = []; cfg.semester = "";
   for(const st of Object.values(live.stations)){ st.studentId=null; st.startedAt=null; }
   live.notes = {}; live.clock = null;
+  const oldChat = live.chat; live.chat = null; chatReset();
   renderAll();
   saveCfg(); saveLive();
+  deleteLabChat(oldChat).catch(()=>{});
   setSave("Clearing…");
   let failed = 0;
   for(let i=0;i<ids.length;i+=8){
@@ -1935,12 +1965,14 @@ function renderAll(){
   if(ui.tab==="results") renderResults();
   if(ui.tab==="give") renderGive();
   if(ui.tab==="setup") renderSetup();
+  syncChatSubs();
+  if(ui.tab==="chat") renderChat(); else renderChatBadge();
   if(!$("modalBg").hidden && $("modal").dataset.student) openStudent($("modal").dataset.student);
 }
 function setTab(t){
   ui.tab = t;
   for(const b of document.querySelectorAll("nav.tabs button")) b.setAttribute("aria-selected", b.dataset.tab===t ? "true":"false");
-  for(const v of ["floor","testing","give","results","setup"]) $("view-"+v).hidden = v!==t;
+  for(const v of ["floor","testing","give","results","chat","setup"]) $("view-"+v).hidden = v!==t;
   try{ localStorage.setItem("skills-tab", t); }catch(e){}
   renderAll();
 }
@@ -2021,6 +2053,12 @@ document.addEventListener("click", e=>{
     if(act==="printsub"){ const x=subs.find(s=>s.id===a.dataset.sub); if(x) printSheet(x.skillId, Object.assign({}, x, {result: x.result})); return; }
     if(act==="printatt") return printAttempt(a.dataset.aid);
     if(act==="sheetentry") return openSheetEntry(a.dataset.aid, a.dataset.sid);
+    if(act==="chatsel"){ chat.sel = a.dataset.sel; renderChat(true); const i=$("chatIn"); if(i && !i.closest("[hidden]")) i.focus(); return; }
+    if(act==="chatsend") return chatSend(($("chatIn")||{}).value);
+    if(act==="chatquick") return chatSend(chatQuick.owner[+a.dataset.n], true);
+    if(act==="chatquickedit") return openQuickEdit();
+    if(act==="chatquicksave") return saveQuick(false);
+    if(act==="chatquickreset") return saveQuick(true);
     if(act==="sheetcheckall"){ for(const c of document.querySelectorAll("#seRows input[type=checkbox]")) c.checked = a.dataset.on==="1"; return seTotal(); }
     if(act==="sheetsave") return saveSheetEntry();
     if(act==="senote"){ const n = document.querySelector(`[data-note="${a.dataset.i}"]`); if(n){ n.hidden = false; n.focus(); } return; }
@@ -2119,7 +2157,9 @@ document.addEventListener("click", e=>{
   const row = e.target.closest("tr[data-student]"); if(row){ openStudent(row.dataset.student); return; }
   if(e.target === $("modalBg")) closeModal();
 });
+document.addEventListener("visibilitychange", ()=>{ if(!document.hidden && ui.tab==="chat") renderChat(); });
 document.addEventListener("change", e=>{
+  if(e.target.id==="chatDay"){ chat.sel = e.target.value===todayStr() ? "group" : "group@"+e.target.value; renderChat(true); return; }
   const t = e.target;
   if(t.dataset.act==="skill") return setStationSkill(t.dataset.iid, t.value);
   if(t.dataset.act==="break") return setBreak(t.dataset.iid, t.checked);
@@ -2180,6 +2220,7 @@ document.addEventListener("focusout", e=>{ setTimeout(flushSetup, 0); if(e.targe
 document.addEventListener("keydown", e=>{
   if(e.key==="Escape" && !$("modalBg").hidden) closeModal();
   if(e.key==="Enter" && (e.ctrlKey||e.metaKey) && e.target.id==="noteTxt"){ e.preventDefault(); const b=document.querySelector('[data-act="notesave"]'); if(b) b.click(); }
+  if(e.key==="Enter" && !e.shiftKey && e.target.id==="chatIn"){ e.preventDefault(); chatSend(e.target.value); }
   if(e.key==="Enter" && e.target.id==="insEdit"){ e.preventDefault(); saveInsName(); }
   if(e.key==="Escape" && e.target.id==="insEdit"){ ui.editIns = null; e.target.blur(); renderSetup(); }
   if(e.key==="Enter" && e.target.id==="newIns"){ e.preventDefault(); document.querySelector('[data-act="addins"]').click(); }
@@ -2191,6 +2232,203 @@ $("sortBy").addEventListener("change", e=>{ ui.sort=e.target.value; buildIndex()
 setInterval(()=>{ for(const el of document.querySelectorAll("[data-since]")) el.textContent = elapsed(el.dataset.since); }, 30000);
 setInterval(()=>{ if(ui.tab==="testing" && db) { buildIndex(); renderGrid(); } }, 60000);
 
+
+/* ===================== Chat: group chat for today's instructors + a private thread with each =====================
+   dm/{stationCode}/msgs      private thread with one instructor (their code is the key, as for everything else)
+   group/{dayId}/msgs         one group chat per lab per day; dayId is a fresh random id each day, handed only to
+                              instructors who aren't marked "Not here" (via their station card)
+   inbox/{lab}                instructors stamp it when they write, so this computer can spot new messages with
+                              one small read every 5 s even when live updates are held up on this network      */
+const CHAT_QUICK_DEFAULT = {
+  owner: ["Come see me, please.", "Take a 10-minute break.", "Send your current result, please.", "Wrap up your current student.", "Thank you!"],
+  ins: ["On my way.", "Need equipment.", "Need an actor / moulage.", "Ready for my next student.", "Taking a quick break."]
+};
+let chatQuick = clone(CHAT_QUICK_DEFAULT), chatQuickSub = null;
+const chat = {msgs:{}, subs:{}, loaded:{}, sel:"group", past:{}, inboxCls:null, inboxSub:null, inboxTimer:null, inboxSig:"", rendered:null, audio:null};
+const LEAD = "Lead instructor";
+function todayStr(){ return localDate(new Date()); }
+function presentInstructors(){ return cfg.instructors.filter(i=>!(live.stations[i.id]||{}).onBreak); }
+function subscribeChatQuick(){
+  if(chatQuickSub) chatQuickSub();
+  chatQuickSub = db.doc("app/chatQuick").onSnapshot(s=>{
+    const d = s.exists ? s.data() : {};
+    const next = {owner: Array.isArray(d.owner) && d.owner.length ? d.owner : CHAT_QUICK_DEFAULT.owner, ins: Array.isArray(d.ins) && d.ins.length ? d.ins : CHAT_QUICK_DEFAULT.ins};
+    if(JSON.stringify(next)===JSON.stringify(chatQuick)) return;   // unchanged: nothing to redraw or resend
+    chatQuick = next; scheduleCodeSync(); if(ui.tab==="chat") renderChat(true);
+  }, ()=>{});
+}
+function ensureChatDay(){
+  if(!writable || swapping || !live || !loaded || !loaded.live) return;   // never save before this lab's layout has loaded
+  const d = todayStr();
+  if(live.chat && live.chat.date===d && live.chat.gid) return;
+  const gid = newCode() + newCode();
+  live.chat = {date: d, gid, history: Object.assign({}, (live.chat||{}).history||{}, {[d]: gid})};
+  saveLive();
+}
+function chatKeyFor(iid){ const st = live.stations[iid]; return st && st.code ? "dm:"+st.code : null; }
+function chatPath(key){ const [t, id] = key.split(":"); return t==="dm" ? `dm/${id}/msgs` : `group/${id}/msgs`; }
+function todayGroupKey(){ return live.chat && live.chat.date===todayStr() && live.chat.gid ? "g:"+live.chat.gid : null; }
+function chatReset(){ for(const u of Object.values(chat.subs)) try{ u(); }catch(e){} chat.subs = {}; chat.msgs = {}; chat.loaded = {}; chat.past = {}; chat.rendered = null; }
+function syncChatSubs(){
+  if(!db || swapping || !cls || !live) return;
+  if(chat.inboxCls !== cls){
+    chatReset();
+    if(chat.inboxSub) try{ chat.inboxSub(); }catch(e){}
+    clearInterval(chat.inboxTimer);
+    chat.inboxCls = cls; chat.inboxSig = "";
+    const ref = db.doc("inbox/"+cls);
+    if(writable) ref.set({cls}, {merge:true}).catch(()=>{});
+    chat.inboxSub = ref.onSnapshot(sn=>onInbox(sn.exists? sn.data() : {}), ()=>{});
+    chat.inboxTimer = setInterval(()=>{ if(document.hidden || !db) return; ref.get().then(sn=>onInbox(sn.exists? sn.data() : {})).catch(()=>{}); }, 5000);
+  }
+  const want = new Set();
+  for(const i of cfg.instructors){ const k = chatKeyFor(i.id); if(k) want.add(k); }
+  const g = todayGroupKey(); if(g) want.add(g);
+  for(const k of Object.keys(chat.subs)) if(!want.has(k)){ try{ chat.subs[k](); }catch(e){} delete chat.subs[k]; delete chat.msgs[k]; delete chat.loaded[k]; }
+  for(const k of want) if(!chat.subs[k]){
+    chat.msgs[k] = chat.msgs[k] || {};
+    chat.subs[k] = db.collection(chatPath(k)).onSnapshot(q=>mergeChat(k, q.docs.map(d=>Object.assign({id:d.id}, d.data()))), ()=>{});
+  }
+}
+function latestAt(key){ let m = ""; for(const x of Object.values(chat.msgs[key]||{})) if(x.at > m) m = x.at; return m; }
+function onInbox(d){
+  const sig = JSON.stringify(d); if(sig===chat.inboxSig) return; chat.inboxSig = sig;
+  for(const [k, v] of Object.entries(d)){
+    if(k==="cls" || k==="lastFrom" || typeof v!=="string") continue;
+    const key = k==="g" ? todayGroupKey() : "dm:"+k;
+    if(!key || !chat.subs[key] || !chat.loaded[key]) continue;
+    const since = latestAt(key);
+    if(v > since) db.collection(chatPath(key)).where("at", ">", since).get().then(q=>mergeChat(key, q.docs.map(x=>Object.assign({id:x.id}, x.data())))).catch(()=>{});
+  }
+}
+function mergeChat(key, list){
+  const m = chat.msgs[key] || (chat.msgs[key] = {});
+  const first = !chat.loaded[key], fresh = [];
+  for(const x of list) if(!m[x.id]){ m[x.id] = x; if(!first && x.from!=="owner") fresh.push(x); }
+  chat.loaded[key] = true;
+  for(const x of fresh) chatIncoming(key, x);
+  if(first || fresh.length || list.length){ if(ui.tab==="chat") renderChat(); else renderChatBadge(); }
+}
+function chatSeen(){ try{ return JSON.parse(localStorage.getItem("chatSeen:"+cls)||"{}"); }catch(e){ return {}; } }
+function markSeen(key){ const s = chatSeen(), at = latestAt(key); if(at && s[key]!==at){ s[key] = at; try{ localStorage.setItem("chatSeen:"+cls, JSON.stringify(s)); }catch(e){} } }
+function unread(key){ const seen = chatSeen()[key] || ""; return Object.values(chat.msgs[key]||{}).filter(x=>x.from!=="owner" && x.at > seen).length; }
+function viewingKey(){ return ui.tab==="chat" && !document.hidden ? selKey() : null; }
+function chatIncoming(key, x){
+  if(viewingKey()===key) return;
+  chatBeep();
+  toast(`${x.name}${key.startsWith("g:")? " (group)" : ""}: ${x.text.length>90? x.text.slice(0,90)+"…" : x.text}`);
+}
+function chatBeep(){
+  try{ const A = window.AudioContext || window.webkitAudioContext; if(!A) return; chat.audio = chat.audio || new A(); const c = chat.audio, t = c.currentTime;
+    for(const [f, d] of [[880, 0], [1320, .13]]){ const o = c.createOscillator(), g = c.createGain(); o.frequency.value = f; g.gain.setValueAtTime(.0001, t+d); g.gain.exponentialRampToValueAtTime(.15, t+d+.02); g.gain.exponentialRampToValueAtTime(.0001, t+d+.12); o.connect(g).connect(c.destination); o.start(t+d); o.stop(t+d+.13); } }catch(e){}
+}
+document.addEventListener("pointerdown", ()=>{ try{ if(chat.audio && chat.audio.state==="suspended") chat.audio.resume(); }catch(e){} }, {passive:true});
+function renderChatBadge(){
+  const keys = cfg.instructors.map(i=>chatKeyFor(i.id)).filter(Boolean); const g = todayGroupKey(); if(g) keys.push(g);
+  const n = keys.reduce((t,k)=>t+unread(k), 0);
+  const b = $("chatBadge"); if(b){ b.hidden = !n; b.textContent = n>99? "99+" : n; }
+}
+/* selection: "group" (today), "group@YYYY-MM-DD" (a past day, read only), "ins@<iid>" */
+function selKey(){
+  const s = chat.sel || "group";
+  if(s==="group") return todayGroupKey();
+  if(s.startsWith("group@")){ const gid = ((live.chat||{}).history||{})[s.slice(6)]; return gid ? "g:"+gid : null; }
+  if(s.startsWith("ins@")) return chatKeyFor(s.slice(4));
+  return null;
+}
+function lastMsg(key){ let best = null; for(const x of Object.values(chat.msgs[key]||{})) if(!best || x.at > best.at) best = x; return best; }
+function fmtClock(iso){ return new Date(iso).toLocaleTimeString(undefined, {hour:"numeric", minute:"2-digit"}); }
+function msgsHtml(list, mineFn, groupish){
+  let day = "", out = "";
+  for(const x of list){
+    const d = new Date(x.at).toDateString();
+    if(d!==day){ day = d; out += `<div class="cday">${esc(new Date(x.at).toLocaleDateString(undefined,{weekday:"short", month:"short", day:"numeric"}))}</div>`; }
+    const me = mineFn(x);
+    out += `<div class="cm ${me?"me":""} ${!me && x.from==="owner"?"lead":""}">${!me && (groupish || x.from==="owner")? `<div class="who">${esc(x.name)}</div>` : ""}${esc(x.text)}<span class="tm">${esc(fmtClock(x.at))}</span></div>`;
+  }
+  return out || `<div class="cday">No messages yet.</div>`;
+}
+function renderChat(full){
+  renderChatBadge();
+  const page = $("chatPage"); if(!page) return;
+  const sel = chat.sel || "group";
+  if(full || chat.rendered!==sel+"|"+cls || !$("chatMsgs")){
+    chat.rendered = sel+"|"+cls;
+    page.innerHTML = `<div class="chatlist" id="chatList"></div>
+      <div class="chatmain"><div class="chathead" id="chatHead"></div><div class="chatmsgs" id="chatMsgs"></div>
+        <div class="chatquick" id="chatQuick"></div>
+        <div class="chatsend" id="chatSendRow"><textarea class="txt" id="chatIn" maxlength="1000" placeholder="Type a message · Enter to send, Shift+Enter for a new line"></textarea><button class="btn primary" data-act="chatsend">Send</button></div></div>`;
+  }
+  const g = todayGroupKey(), here = presentInstructors();
+  const item = (s, name, key, st, cls2) => { const lm = key && lastMsg(key), n = key? unread(key) : 0;
+    return `<button class="chatitem ${cls2||""}" data-act="chatsel" data-sel="${esc(s)}" aria-selected="${s===sel}"><span class="nm">${esc(name)}</span>${n? `<span class="tbadge">${n}</span>` : `<span class="st">${esc(st||"")}</span>`}<span class="pv">${lm? esc((lm.from==="owner"? "You: " : (s==="group"? lm.name.split(" ")[0]+": " : ""))+lm.text) : "&nbsp;"}</span></button>`; };
+  const insSorted = cfg.instructors.slice().sort((a,b)=>(!!(live.stations[a.id]||{}).onBreak - !!(live.stations[b.id]||{}).onBreak) || a.name.localeCompare(b.name));
+  const listHtml = item("group", "Group chat", g, `${here.length} here`) + `<div class="chatsec">Private</div>` +
+    insSorted.map(i=>{ const st = live.stations[i.id]||{}; return item("ins@"+i.id, i.name, chatKeyFor(i.id), st.onBreak? "Not here" : (st.code? "" : "No station yet"), st.onBreak? "away" : ""); }).join("");
+  if($("chatList").dataset.h !== listHtml){ $("chatList").innerHTML = listHtml; $("chatList").dataset.h = listHtml; }
+  const key = selKey();
+  let head = "", list = [], ro = false, mine = x=>x.from==="owner", groupish = false;
+  if(sel==="group" || sel.startsWith("group@")){
+    groupish = true;
+    const days = Object.keys((live.chat||{}).history||{}).sort().reverse();
+    const viewing = sel==="group" ? todayStr() : sel.slice(6);
+    ro = sel!=="group";
+    head = `<h2>Group chat</h2><span class="why">${ro? "Past day · read only" : `Today · ${here.length} here: ${esc(here.map(i=>i.name).join(", ")) || "nobody yet"}`}</span>
+      ${days.length>1? `<select class="txt" id="chatDay" style="margin-left:auto;width:auto">${days.map(d=>`<option value="${d}" ${d===viewing?"selected":""}>${d===todayStr()? "Today" : esc(new Date(d+"T12:00").toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"}))}</option>`).join("")}</select>` : ""}`;
+    if(ro && key && !chat.msgs[key] && !chat.past[key]){ chat.past[key] = true; db.collection(chatPath(key)).get().then(q=>{ chat.msgs[key] = {}; q.docs.forEach(d=>chat.msgs[key][d.id] = Object.assign({id:d.id}, d.data())); renderChat(); }).catch(()=>{}); }
+  } else {
+    const iid = sel.slice(4), i = instructor(iid), st = live.stations[iid]||{};
+    head = `<h2>${esc(i? i.name : "Instructor")}</h2><span class="why">Private · only you two see this${st.onBreak? " · marked Not here" : ""}${!st.code? " · they'll see it once they open their station" : ""}</span>`;
+  }
+  list = Object.values((key && chat.msgs[key])||{}).sort((a,b)=>a.at.localeCompare(b.at));
+  if($("chatHead").dataset.h !== head && !(document.activeElement && document.activeElement.id==="chatDay")){ $("chatHead").innerHTML = head; $("chatHead").dataset.h = head; }
+  const box = $("chatMsgs"), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60, sig = list.length+"|"+(list.length? list[list.length-1].id : "");
+  if(box.dataset.sig!==sig){ box.innerHTML = msgsHtml(list, mine, groupish); box.dataset.sig = sig; if(atBottom || !box.dataset.once){ box.scrollTop = box.scrollHeight; box.dataset.once = "1"; } }
+  const qh = ro ? "" : chatQuick.owner.map((q,n)=>`<button data-act="chatquick" data-n="${n}">${esc(q)}</button>`).join("") + `<button data-act="chatquickedit" style="border-style:dashed">Edit quick messages</button>`;
+  if($("chatQuick").dataset.h !== qh){ $("chatQuick").innerHTML = qh; $("chatQuick").dataset.h = qh; }
+  $("chatSendRow").hidden = ro;
+  if(key && !document.hidden && unread(key)){ markSeen(key); renderChat(); }
+}
+async function chatSend(text, quick){
+  text = String(text||"").trim().slice(0, 1000); if(!text) return;
+  if(!guard()) return;
+  const sel = chat.sel || "group";
+  if(sel.startsWith("group@")) return;
+  let key;
+  if(sel==="group"){ ensureChatDay(); key = todayGroupKey(); }
+  else { const iid = sel.slice(4); ensureCode(iid); syncCodes(); key = chatKeyFor(iid); }
+  if(!key) return;
+  syncChatSubs();
+  const ref = db.collection(chatPath(key)).doc();
+  const msg = {from:"owner", name: LEAD, text, at: new Date().toISOString()}; if(quick) msg.quick = true;
+  (chat.msgs[key] = chat.msgs[key] || {})[ref.id] = Object.assign({id: ref.id}, msg);
+  const inp = $("chatIn"); if(inp && !quick) inp.value = "";
+  renderChat();
+  try{ await retry(()=>ref.set(msg)); }
+  catch(e){ delete chat.msgs[key][ref.id]; renderChat(); toast("That message didn't send. Check the connection and try again.", {bad:true}); if(inp && !quick && !inp.value) inp.value = text; }
+}
+function openQuickEdit(){
+  openModal(`<div class="row"><h2>Quick messages</h2><button class="btn small x" data-act="close">Close</button></div>
+    <p class="why" style="margin:0">One per line. Yours show under the chat here; instructors see theirs as one-tap replies on their screens.</p>
+    <div class="two" style="gap:12px"><div class="field"><label for="qOwner">Yours</label><textarea class="txt" id="qOwner" rows="7">${esc(chatQuick.owner.join("\n"))}</textarea></div>
+    <div class="field"><label for="qIns">Instructors' replies</label><textarea class="txt" id="qIns" rows="7">${esc(chatQuick.ins.join("\n"))}</textarea></div></div>
+    <div class="row"><button class="btn primary" data-act="chatquicksave">Save</button><button class="btn" data-act="close">Cancel</button><button class="btn ghost" data-act="chatquickreset" style="margin-left:auto">Restore defaults</button></div>`);
+}
+function saveQuick(reset){
+  if(!guard()) return;
+  const lines = id => $(id).value.split("\n").map(x=>x.trim()).filter(Boolean).slice(0, 12).map(x=>x.slice(0, 120));
+  chatQuick = reset ? clone(CHAT_QUICK_DEFAULT) : {owner: lines("qOwner"), ins: lines("qIns")};
+  if(!chatQuick.owner.length) chatQuick.owner = CHAT_QUICK_DEFAULT.owner; if(!chatQuick.ins.length) chatQuick.ins = CHAT_QUICK_DEFAULT.ins;
+  closeModal(); renderChat(true); syncCodes();
+  retry(()=>db.doc("app/chatQuick").set(chatQuick)).then(()=>toast("Quick messages saved.")).catch(()=>toast("Couldn't save the quick messages.", {bad:true}));
+}
+async function deleteLabChat(c){
+  if(!c) return;
+  const paths = [];
+  for(const gid of Object.values(c.history||{})) paths.push(`group/${gid}/msgs`);
+  for(const st of Object.values(live.stations||{})) if(st && st.code) paths.push(`dm/${st.code}/msgs`);
+  for(const p of paths){ const q = await retry(()=>db.collection(p).get()); for(const d of q.docs) await retry(()=>db.collection(p).doc(d.id).delete()).catch(()=>{}); }
+}
 
 /* ===================== Instructor stations (station codes + submitted sheets) =====================
    Each instructor gets a station code per lab. stationCodes/{code} holds ONLY what that instructor needs:
@@ -2208,12 +2446,15 @@ function codePayload(iid){
   return {cls, lab: className(cls), iid, instructorName: iname(iid), stationNo: st.slot || null,
     skillId: k ? k.id : null, skillName: k ? k.name : null, sheetCode: sh ? sh.code : null, onBreak: !!st.onBreak, prompt: k ? (prompts[k.id] || "") : "",
     toGive: releasedFor(iid),
+    groupId: (!st.onBreak && live.chat && live.chat.date===todayStr() && live.chat.gid) ? live.chat.gid : null,
+    groupHere: presentInstructors().map(i=>i.name), quickReplies: chatQuick.ins,
     student: stu ? {id: stu.id, name: sname(stu), attemptNo: (buildIndex(), rec(stu.id, st.skillId).n + 1), startedAt: st.startedAt || null, sendId: st.sendId || null,
       assistantName: st.assistantId ? sname(student(st.assistantId)) : null} : null};
 }
 async function syncCodes(){
   if(swapping) return;
   if(!db || !writable || !cls) return;
+  ensureChatDay();
   for(const [iid, st] of Object.entries(live.stations||{})){
     if(!st || !st.code || !instructor(iid)) continue;
     const body = codePayload(iid), key = JSON.stringify(body);
@@ -2327,7 +2568,7 @@ function applyTold(){
 let prompts = {}, promptsSub = null;
 function subscribePrompts(){
   if(promptsSub || !db) return;
-  promptsSub = db.doc("app/prompts").onSnapshot(snap=>{ prompts = snap.exists ? clone(snap.data()) : {}; scheduleCodeSync(); for(const k of Object.keys(codeCache)) delete codeCache[k]; if(ui.tab==="setup") renderSetup(); }, ()=>{});
+  promptsSub = db.doc("app/prompts").onSnapshot(snap=>{ const next = snap.exists ? clone(snap.data()) : {}; if(JSON.stringify(next)===JSON.stringify(prompts)) return; prompts = next; scheduleCodeSync(); for(const k of Object.keys(codeCache)) delete codeCache[k]; if(ui.tab==="setup") renderSetup(); }, ()=>{});
 }
 function savePrompts(){ const body = clone(prompts); for(const k of Object.keys(codeCache)) delete codeCache[k]; scheduleCodeSync(); return enqueue("app/prompts", ()=>retry(()=>db.doc("app/prompts").set(body))); }
 
@@ -2712,7 +2953,7 @@ function openClass(id){
   }, onErr));
   unsubs.push(db.doc(P.live(id)).onSnapshot(snap=>{
     if(cls!==id) return;
-    if(snap.exists){ const d=clone(snap.data()); live = {stations: d.stations || {}, blocked: d.blocked || [], notes: d.notes || {}, clock: d.clock || null}; normalizeLive(); }
+    if(snap.exists){ const d=clone(snap.data()); live = {stations: d.stations || {}, blocked: d.blocked || [], notes: d.notes || {}, clock: d.clock || null, chat: d.chat || null}; normalizeLive(); }
     if(!snap.metadata.fromCache){ loaded.live = true; doneCheck(); }
     renderAll();
   }, onErr));
@@ -2814,7 +3055,7 @@ function startData(){
       if(!want){ try{ want = localStorage.getItem("skills-class"); }catch(e){} }
       if(!classes.find(c=>c.id===want)) want = classes[0] && classes[0].id;
       if(want && want!==cls) openClass(want); else renderAll();
-      subscribeShared(); subscribeHistory(); subscribePrompts();
+      subscribeShared(); subscribeHistory(); subscribePrompts(); subscribeChatQuick();
     } else if(!snap.metadata.fromCache){
       createClasses();
     }
@@ -2823,7 +3064,7 @@ function startData(){
 boot();
 
 /* ---------- "new version available" check (GitHub Pages caches pages for a few minutes) ---------- */
-const BUILD = "20261127075620";
+const BUILD = "20261201132758";
 function checkVersion(){
   if(window.__testDb) return;
   fetch("version.json?t=" + Date.now(), {cache: "no-store"}).then(r=>r.ok? r.json() : null).then(v=>{

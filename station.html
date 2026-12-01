@@ -122,13 +122,35 @@ details summary{cursor:pointer;margin-bottom:6px}
 .modal-bg[hidden]{display:none}
 .modal{background:var(--card);border-radius:16px 16px 0 0;max-width:760px;width:100%;padding:18px;display:grid;gap:12px;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
 [hidden]{display:none !important}
+.chatbtn{position:relative;flex:none;border:1.5px solid var(--accent);background:var(--accent-soft);color:var(--accent);border-radius:9px;padding:6px 12px;font-weight:700;min-height:38px}
+.cbadge{position:absolute;top:-7px;right:-7px;min-width:20px;height:20px;line-height:20px;border-radius:10px;background:var(--fail);color:#fff;font-size:12px;padding:0 5px}
+.chatv{position:fixed;inset:0;z-index:25;background:var(--paper);display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;padding-top:env(safe-area-inset-top)}
+.cvtop{display:flex;gap:8px;align-items:center;padding:10px 12px;background:var(--card);border-bottom:1px solid var(--line)}
+.cvtabs{display:flex;gap:6px;flex:1;min-width:0}
+.cvtab{position:relative;border:1.5px solid var(--line);background:var(--card);border-radius:9px;padding:8px 12px;font-weight:700;min-height:42px;white-space:nowrap}
+.cvtab[aria-selected="true"]{border-color:var(--accent);background:var(--accent);color:#fff}
+.cvx{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:8px 12px;font-weight:600;min-height:42px}
+.cvsub{font-size:12px;color:var(--muted);padding:6px 12px 0}
+.cvmsgs{overflow:auto;display:flex;flex-direction:column;gap:6px;padding:10px 12px}
+.cm{max-width:82%;align-self:flex-start;background:var(--card);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:8px 12px;white-space:pre-wrap;word-wrap:break-word}
+.cm.me{align-self:flex-end;background:var(--accent);border-color:var(--accent);color:#fff;border-radius:14px 14px 4px 14px}
+.cm.lead{border-color:var(--accent);background:var(--accent-soft)}
+.cm .who{font-size:12px;font-weight:700;color:var(--accent);margin-bottom:1px}
+.cm .tm{font-size:11px;opacity:.7;margin-left:8px}
+.cday{align-self:center;font-size:12px;color:var(--muted);margin:6px 0}
+.cvquick{display:flex;gap:6px;overflow-x:auto;padding:6px 12px}
+.cvquick button{flex:none;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:8px 13px;font-size:14px;min-height:40px}
+.cvsend{display:flex;gap:8px;align-items:flex-end;padding:8px 12px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+.cvsend textarea{min-height:46px;max-height:120px;resize:none}
+.cvsend .btn{min-width:80px}
 @media (prefers-reduced-motion: no-preference){ .item,.sub,.crit{transition:background .12s,border-color .12s} }
 </style>
 </head>
 <body>
 <div class="top" id="top" hidden><div class="in">
   <div class="trow1"><span class="stn" id="tStn">–</span>
-  <div><div class="who" id="tWho"></div><div class="sk" id="tSkill"></div></div></div>
+  <div style="flex:1;min-width:0"><div class="who" id="tWho"></div><div class="sk" id="tSkill"></div></div>
+  <button class="chatbtn" id="tChat" aria-label="Chat">Chat<span class="cbadge" id="tChatN" hidden></span></button></div>
   <div class="trow2" id="tRow2" hidden>
     <div class="cand" id="tCand"></div>
     <span class="timer" id="tTimer" hidden>0:00</span>
@@ -142,6 +164,12 @@ details summary{cursor:pointer;margin-bottom:6px}
 </div></div>
 <div id="buildTag" style="text-align:center;font-size:11px;color:var(--muted);padding:0 0 90px"></div>
 <div class="modal-bg" id="mBg" hidden><div class="modal" id="m"></div></div>
+<div class="chatv" id="chatV" hidden>
+  <div class="cvtop"><div class="cvtabs" id="cvTabs"></div><button class="cvx" id="cvClose" aria-label="Close chat">Close</button></div>
+  <div class="cvmsgs" id="cvMsgs"></div>
+  <div class="cvquick" id="cvQuick"></div>
+  <div class="cvsend"><textarea class="txt" id="cvIn" maxlength="1000" rows="1" placeholder="Message"></textarea><button class="btn primary" id="cvSend">Send</button></div>
+</div>
 
 <script>
 "use strict";
@@ -197,9 +225,105 @@ function listen(c){
     const tm = toldMap(); let ch = false; for(const g of (stationDoc.toGive||[])){ if(tm[g.aid]!==undefined && !!tm[g.aid]===g.told){ delete tm[g.aid]; ch = true; } } if(ch) store("told:"+code, tm);
     const prevSend = prev && prev.student ? prev.student.sendId : null, nowSend = stationDoc.student ? stationDoc.student.sendId : null;
     if(prevSend !== nowSend){ loadFormFor(stationDoc); if(stationDoc.student && form && !form.tStart && !store("sub:"+stationDoc.student.sendId)) pushStatus("called"); }
-    render();
+    render(); syncChat();
   }, err=>{ store("station-code", null); askCode("That code isn't active. Check it with the lead instructor."); });
 }
+
+/* ---------- chat: private thread with the lead instructor + today's group chat ---------- */
+const cv = {open:false, tab:"dm", msgs:{dm:{}, g:{}}, loaded:{}, subDm:null, subG:null, dmCode:null, gid:null, gmReady:null, audio:null};
+function cvSeen(){ return store("chatSeen:"+code) || {}; }
+function cvMarkSeen(kind){ const s = cvSeen(), at = cvLatest(kind); if(at){ if(kind==="g"){ s.g = {gid: cv.gid, at}; } else s.dm = at; store("chatSeen:"+code, s); } }
+function cvLatest(kind){ let m = ""; for(const x of Object.values(cv.msgs[kind])) if(x.at > m) m = x.at; return m; }
+function cvMine(kind, x){ return x.from==="ins" && (kind==="dm" || x.iid===stationDoc.iid); }
+function cvUnread(kind){
+  const s = cvSeen(), seen = kind==="g" ? (s.g && s.g.gid===cv.gid ? s.g.at : "") : (s.dm || "");
+  return Object.values(cv.msgs[kind]).filter(x=>!cvMine(kind, x) && x.at > seen).length;
+}
+function syncChat(){
+  const d = stationDoc; if(!d || !db) return;
+  if(cv.dmCode !== code){
+    if(cv.subDm) cv.subDm(); cv.msgs.dm = {}; cv.loaded.dm = false; cv.dmCode = code;
+    cv.subDm = db.collection("dm/"+code+"/msgs").onSnapshot(q=>cvMerge("dm", q.docs.map(x=>Object.assign({id:x.id}, x.data()))), ()=>{});
+  }
+  const gid = d.groupId || null;
+  if(cv.gid !== gid){
+    if(cv.subG){ cv.subG(); cv.subG = null; } cv.msgs.g = {}; cv.loaded.g = false; cv.gid = gid;
+    if(gid){
+      cv.gmReady = db.doc("gm/"+uid).set({uid, code, gid, iid: d.iid, name: d.instructorName}).catch(()=>{});
+      cv.gmReady.then(()=>{ if(cv.gid!==gid) return;
+        cv.subG = db.collection("group/"+gid+"/msgs").onSnapshot(q=>cvMerge("g", q.docs.map(x=>Object.assign({id:x.id}, x.data()))), ()=>{}); });
+    } else if(cv.tab==="g") cv.tab = "dm";
+  }
+  cvRender();
+}
+function cvMerge(kind, list){
+  const m = cv.msgs[kind], first = !cv.loaded[kind], fresh = [];
+  for(const x of list) if(!m[x.id]){ m[x.id] = x; if(!first && !cvMine(kind, x)) fresh.push(x); }
+  cv.loaded[kind] = true;
+  if(fresh.length){
+    const viewing = cv.open && cv.tab===kind && !document.hidden;
+    if(!viewing){ cvBeep(); try{ navigator.vibrate && navigator.vibrate([120, 60, 120]); }catch(e){}
+      const x = fresh[fresh.length-1]; miniToast(`${kind==="g"? "Group · " : ""}${x.name}: ${x.text.length>60? x.text.slice(0,60)+"…" : x.text}`); }
+  }
+  cvRender();
+}
+function cvBeep(){
+  try{ const A = window.AudioContext || window.webkitAudioContext; if(!A) return; cv.audio = cv.audio || new A(); const c = cv.audio, t = c.currentTime;
+    for(const [f, dl] of [[880, 0], [1320, .13]]){ const o = c.createOscillator(), g = c.createGain(); o.frequency.value = f; g.gain.setValueAtTime(.0001, t+dl); g.gain.exponentialRampToValueAtTime(.2, t+dl+.02); g.gain.exponentialRampToValueAtTime(.0001, t+dl+.12); o.connect(g).connect(c.destination); o.start(t+dl); o.stop(t+dl+.13); } }catch(e){}
+}
+// phones only allow sound after a tap: unlock it on the first one
+document.addEventListener("pointerdown", ()=>{ try{ const A = window.AudioContext || window.webkitAudioContext; if(A && !cv.audio) cv.audio = new A(); if(cv.audio && cv.audio.state==="suspended") cv.audio.resume(); }catch(e){} }, {passive:true});
+function cvTime(iso){ return new Date(iso).toLocaleTimeString(undefined, {hour:"numeric", minute:"2-digit"}); }
+function cvRender(){
+  if(cv.open && !document.hidden){ if(!cv.gid && cv.tab==="g") cv.tab = "dm"; cvMarkSeen(cv.tab); }
+  const n = cvUnread("dm") + (cv.gid ? cvUnread("g") : 0);
+  const b = $("tChatN"); if(b){ b.hidden = !n; b.textContent = n>99? "99+" : n; }
+  if(!cv.open) return;
+  const d = stationDoc || {};
+  if(!cv.gid && cv.tab==="g") cv.tab = "dm";
+  const nd = cvUnread("dm"), ng = cv.gid ? cvUnread("g") : 0;
+  const tabsHtml = `<button class="cvtab" data-cvtab="dm" aria-selected="${cv.tab==="dm"}">Lead instructor${nd&&cv.tab!=="dm"? `<span class="cbadge">${nd}</span>`:""}</button>` +
+    (cv.gid ? `<button class="cvtab" data-cvtab="g" aria-selected="${cv.tab==="g"}">Group · ${(d.groupHere||[]).length} here${ng&&cv.tab!=="g"? `<span class="cbadge">${ng}</span>`:""}</button>` : "");
+  if($("cvTabs").dataset.h !== tabsHtml){ $("cvTabs").innerHTML = tabsHtml; $("cvTabs").dataset.h = tabsHtml; }
+  const kind = cv.tab, list = Object.values(cv.msgs[kind]).sort((a,b)=>a.at.localeCompare(b.at));
+  let day = "", html = kind==="g" ? `<div class="cday">Today's group: ${esc((d.groupHere||[]).join(", "))}</div>` : `<div class="cday">Only you and the lead instructor see this.</div>`;
+  for(const x of list){
+    const dd = new Date(x.at).toDateString();
+    if(dd!==day){ day = dd; html += `<div class="cday">${esc(new Date(x.at).toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"}))}</div>`; }
+    const me = cvMine(kind, x);
+    html += `<div class="cm ${me?"me":""} ${!me && x.from==="owner"?"lead":""}">${!me && kind==="g"? `<div class="who">${esc(x.name)}</div>` : ""}${esc(x.text)}<span class="tm">${esc(cvTime(x.at))}</span></div>`;
+  }
+  const box = $("cvMsgs"), sig = kind+"|"+list.length+"|"+(list.length? list[list.length-1].id : "");
+  if(box.dataset.sig!==sig){ const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80 || !box.dataset.sig || !box.dataset.sig.startsWith(kind+"|"); box.innerHTML = html; box.dataset.sig = sig; if(atBottom) box.scrollTop = box.scrollHeight; }
+  const qh = (d.quickReplies||[]).map((q,i)=>`<button data-cvq="${i}">${esc(q)}</button>`).join("");
+  if($("cvQuick").dataset.h !== qh){ $("cvQuick").innerHTML = qh; $("cvQuick").dataset.h = qh; }
+}
+function cvOpen(tab){ cv.open = true; if(tab) cv.tab = tab; $("chatV").hidden = false; document.body.style.overflow = "hidden"; $("cvMsgs").dataset.sig = ""; cvRender(); cvRender(); }
+function cvClose(){ cv.open = false; $("chatV").hidden = true; document.body.style.overflow = ""; cvRender(); }
+async function cvSend(text, quick){
+  text = String(text||"").trim().slice(0, 1000); if(!text || !stationDoc) return;
+  const d = stationDoc, kind = cv.tab, at = new Date().toISOString();
+  const msg = kind==="g" ? {from:"ins", name: d.instructorName, iid: d.iid, uid, text, at} : {from:"ins", name: d.instructorName, iid: d.iid, text, at};
+  if(quick) msg.quick = true;
+  if(kind==="g" && !cv.gid) return;
+  const path = kind==="g" ? "group/"+cv.gid+"/msgs" : "dm/"+code+"/msgs";
+  const ref = db.collection(path).doc();
+  cv.msgs[kind][ref.id] = Object.assign({id: ref.id}, msg);
+  if(!quick) $("cvIn").value = "";
+  cvRender();
+  try{
+    if(kind==="g") await cv.gmReady;
+    await ref.set(msg);
+    db.doc("inbox/"+d.cls).set(kind==="g" ? {g: at, lastFrom: code} : {[code]: at, lastFrom: code}, {merge:true}).catch(()=>{});
+  }catch(e){ delete cv.msgs[kind][ref.id]; cvRender(); miniToast("Didn't send. Check the Wi-Fi and try again."); if(!quick && !$("cvIn").value) $("cvIn").value = text; }
+}
+$("tChat").addEventListener("click", ()=>cvOpen());
+$("cvClose").addEventListener("click", cvClose);
+$("cvSend").addEventListener("click", ()=>cvSend($("cvIn").value));
+$("cvIn").addEventListener("keydown", e=>{ if(e.key==="Enter" && !e.shiftKey && !/Mobi|Android|iPhone|iPad/.test(navigator.userAgent)){ e.preventDefault(); cvSend(e.target.value); } });
+$("chatV").addEventListener("click", e=>{ const t = e.target.closest("[data-cvtab]"); if(t){ cv.tab = t.dataset.cvtab; $("cvMsgs").dataset.sig = ""; cvRender(); return; }
+  const q = e.target.closest("[data-cvq]"); if(q){ cvSend((stationDoc.quickReplies||[])[+q.dataset.cvq], true); } });
+document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) cvRender(); });
 
 /* ---------- the working sheet for the current student ---------- */
 function draftKey(){ return stationDoc && stationDoc.student ? "draft:"+code+":"+stationDoc.student.sendId : null; }
@@ -489,7 +613,7 @@ setInterval(tick, 1000);
 boot();
 
 /* ---------- "new version available" check (GitHub Pages caches pages for a few minutes) ---------- */
-const BUILD = "20261127075620";
+const BUILD = "20261201132758";
 function checkVersion(){
   if(window.__testDb) return;
   fetch("version.json?t=" + Date.now(), {cache: "no-store"}).then(r=>r.ok? r.json() : null).then(v=>{

@@ -36,6 +36,57 @@ service cloud.firestore {
         && request.resource.data.code == code;
     }
 
+    // ---------- Chat ----------
+    function okMsg(d) {
+      return d.text is string && d.text.size() > 0 && d.text.size() <= 1000
+        && d.at is string && d.name is string && d.from == 'ins';
+    }
+    function codeDoc(c) { return get(/databases/$(database)/documents/stationCodes/$(c)).data; }
+    function member() { return get(/databases/$(database)/documents/gm/$(request.auth.uid)).data; }
+
+    // Private thread between the lead instructor and one station (the station code is the key).
+    match /dm/{code}/msgs/{mid} {
+      allow read: if request.auth != null
+        && exists(/databases/$(database)/documents/stationCodes/$(code));
+      allow create: if request.auth != null
+        && exists(/databases/$(database)/documents/stationCodes/$(code))
+        && request.resource.data.keys().hasOnly(['from', 'name', 'iid', 'text', 'at', 'quick'])
+        && request.resource.data.iid == codeDoc(code).iid
+        && okMsg(request.resource.data);
+    }
+
+    // A device joins today's group chat by proving its station card carries that day's group id.
+    match /gm/{u} {
+      allow create, update: if request.auth != null && request.auth.uid == u
+        && request.resource.data.uid == u
+        && request.resource.data.code is string
+        && exists(/databases/$(database)/documents/stationCodes/$(request.resource.data.code))
+        && codeDoc(request.resource.data.code).groupId == request.resource.data.gid
+        && codeDoc(request.resource.data.code).iid == request.resource.data.iid
+        && codeDoc(request.resource.data.code).instructorName == request.resource.data.name;
+    }
+
+    // Today's group chat for the instructors who are present. The day id is random and only on present stations' cards.
+    match /group/{gid}/msgs/{mid} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['from', 'name', 'iid', 'uid', 'text', 'at', 'quick'])
+        && request.resource.data.uid == request.auth.uid
+        && member().gid == gid
+        && member().iid == request.resource.data.iid
+        && member().name == request.resource.data.name
+        && okMsg(request.resource.data);
+    }
+
+    // "New message" stamps, so the lead instructor's computer can check one small document.
+    match /inbox/{lab} {
+      allow update: if request.auth != null
+        && request.resource.data.lastFrom is string
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([request.resource.data.lastFrom, 'lastFrom', 'g'])
+        && exists(/databases/$(database)/documents/stationCodes/$(request.resource.data.lastFrom))
+        && codeDoc(request.resource.data.lastFrom).cls == lab;
+    }
+
     // Skill sheets submitted by instructors.
     match /submissions/{id} {
       function validSheet(d) {
