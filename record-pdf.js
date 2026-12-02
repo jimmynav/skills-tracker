@@ -86,7 +86,16 @@ function coverPage(doc, o){
       box(doc, d.cell.x + d.cell.width/2, d.cell.y + d.cell.height/2, 7.5, !!a && (isPass ? a.result==="P" : a.result!=="P"));
     }
   });
-  let y = doc.lastAutoTable.finalY + 60;
+  const tot = totalOf(o);
+  let y = doc.lastAutoTable.finalY + 26;
+  doc.setFont("helvetica","bold"); doc.setFontSize(12); doc.setTextColor(0);
+  doc.text(`Total score: `, M, y);
+  let tx = M + doc.getTextWidth("Total score: ");
+  doc.setTextColor(20,40,120); doc.text(tot.passed ? `${tot.scaled} / ${TOTAL_SCALE}` : "-", tx, y);
+  doc.setFont("helvetica","normal"); doc.setFontSize(9); doc.setTextColor(90);
+  doc.text(clean(`${tot.raw} of ${tot.max} points after retest penalties, scaled to ${TOTAL_SCALE}.` + (tot.missing ? ` ${tot.missing} passed skill${tot.missing===1?"":"s"} without a skill sheet ${tot.missing===1?"is":"are"} not counted.` : "") + (tot.passed < o.activeIds.length ? ` ${o.activeIds.length - tot.passed} skill${o.activeIds.length - tot.passed===1?"":"s"} not passed.` : "")), M, y + 13);
+  doc.setTextColor(0);
+  y += 50;
   field(doc, "Signature of Program Director:", "", M, y, W - 2*M - 160);
   doc.setFont("helvetica","normal"); doc.setFontSize(10.5); doc.text("Comments:", M, y + 36);
 }
@@ -103,8 +112,9 @@ function statsPage(doc, o){
   const passed = act.filter(k=>(o.records[k.id]||{list:[]}).list.some(a=>a.result==="P")).length;
   const firstPass = act.filter(k=>{ const l=(o.records[k.id]||{list:[]}).list; return l[0] && l[0].result==="P"; }).length;
   const locked = act.filter(k=>{ const l=(o.records[k.id]||{list:[]}).list; return !l.some(a=>a.result==="P") && l.length>=3; }).length;
-  const tiles = [["Skills passed", `${passed} of ${o.activeIds.length}`], ["Passed on 1st attempt", String(firstPass)], ["Total attempts", String(all.length)], ["Failed all 3", String(locked)]];
-  const tw = (W - 2*M - 3*10)/4;
+  const tot = totalOf(o);
+  const tiles = [["Total score", tot.passed ? `${tot.scaled} / ${TOTAL_SCALE}${tot.missing? "*" : ""}` : "-"], ["Skills passed", `${passed} of ${o.activeIds.length}`], ["Passed on 1st attempt", String(firstPass)], ["Total attempts", String(all.length)], ["Failed all 3", String(locked)]];
+  const tw = (W - 2*M - 4*10)/5;
   tiles.forEach(([l,v],i)=>{ const x = M + i*(tw+10);
     doc.setDrawColor(200); doc.setLineWidth(0.8); doc.roundedRect(x, 92, tw, 50, 4, 4);
     doc.setFontSize(8.5); doc.setTextColor(90); doc.text(l, x+10, 108);
@@ -130,12 +140,23 @@ function statsPage(doc, o){
     didParseCell: d => { if(d.section==="body" && d.column.index===2){ if(d.cell.raw==="PASS") d.cell.styles.textColor=[19,115,51]; if(d.cell.raw==="FAIL") d.cell.styles.textColor=[179,38,30]; } }
   });
   doc.setFontSize(8); doc.setTextColor(120);
-  doc.text(doc.splitTextToSize(clean(`Final score = score after the retest penalty (10% per retest, compounding: 2nd attempt x0.9, 3rd x0.81), rounded up to a whole number. Each skill's sheet follows, attempts side by side. Exported ${new Date().toLocaleString()}.`), W - 2*M), M, H - 38);
+  doc.text(doc.splitTextToSize(clean(`Final score = score after the retest penalty (10% per retest, compounding: 2nd attempt x0.9, 3rd x0.81), rounded up to a whole number. Total score = all passed skills' final scores, scaled to 140 points and rounded up${tot.missing? " (* some passed skills have no sheet yet and are not counted)" : ""}. Each skill's sheet follows, attempts side by side. Exported ${new Date().toLocaleString()}.`), W - 2*M), M, H - 38);
   doc.setTextColor(0);
 }
 
 /* ---------- one page per skill: NREMT sheet with every attempt side by side ---------- */
 const ORD = ["1st", "2nd", "3rd", "4th", "5th"];
+const TOTAL_SCALE = 140;
+/* Total: each passed skill's final score (after the retest penalty) added up, scaled to 140, rounded up. */
+function totalOf(o){
+  let raw = 0, max = 0, missing = 0, passed = 0;
+  for(const id of o.activeIds){
+    max += o.possible(id);
+    const r = o.records[id], p = r && r.list.find(a=>a.result==="P");
+    if(p){ passed++; if(p.score==null) missing++; else raw += finalScore(p.score, p.no); }
+  }
+  return {raw, max, missing, passed, scaled: max ? Math.max(0, Math.ceil(raw * TOTAL_SCALE / max - 1e-9)) : 0};
+}
 /* Retest penalty: 10% off the score for each retest, compounding (2nd x0.9, 3rd x0.81). */
 const PENALTY = 0.10;
 function factor(no){ return Math.pow(1 - PENALTY, Math.max(0, no - 1)); }

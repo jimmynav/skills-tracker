@@ -10,8 +10,8 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script src="firebase-config.js?v=20261201233545"></script>
-<script src="sheets.js?v=20261201233545"></script>
+<script src="firebase-config.js?v=20261202203935"></script>
+<script src="sheets.js?v=20261202203935"></script>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
 <style>
 /* Layout: header with tabs; Testing view is a split screen — testing floor (stations) left, student packets right. */
@@ -568,6 +568,32 @@ function rec(sid, kid){
   const instr = new Set();
   for(const a of list){ instr.add(canon(a.instructorId)); if(a.result==="P") passed=true; else fails++; }
   return {list, n:list.length, passed, fails, locked: !passed && fails>=MAX_ATTEMPTS, instr};
+}
+/* ---------- scores: passing attempt's sheet score, 10% off per retest (compounding, rounded up),
+   all skills added up and scaled to 140 points (rounded up, in the student's favor) ---------- */
+const TOTAL_SCALE = 140, RETEST_PENALTY = 0.10;
+function passScore(sid, kid){
+  const r = rec(sid, kid), i = r.list.findIndex(a=>a.result==="P");
+  if(i<0) return {passed:false, score:null};
+  const a = r.list[i], sh = SKILL_SHEETS[kid];
+  if(!a.sheet || !sh) return {passed:true, score:null};
+  const raw = SheetKit.sheetScore(sh, a.sheet.marks||{});
+  return {passed:true, raw, attempt:i+1, score: Math.ceil(raw * Math.pow(1-RETEST_PENALTY, i) - 1e-9)};
+}
+function totalScore(sid){
+  let raw = 0, max = 0, missing = 0, passed = 0;
+  for(const k of activeSkills()){
+    const sh = SKILL_SHEETS[k.id]; max += sh ? SheetKit.sheetTotal(sh) : 0;
+    const p = passScore(sid, k.id);
+    if(p.passed){ passed++; if(p.score==null) missing++; else raw += p.score; }
+  }
+  return {raw, max, missing, passed, scaled: max ? Math.max(0, Math.ceil(raw * TOTAL_SCALE / max - 1e-9)) : 0};
+}
+function totalCell(sid){
+  const t = totalScore(sid);
+  if(!t.passed) return `<span class="why">—</span>`;
+  const tip = `${t.raw} of ${t.max} raw points (after retest penalties) = ${t.scaled} of ${TOTAL_SCALE}.` + (t.missing ? ` ${t.missing} passed skill${t.missing===1?"":"s"} ha${t.missing===1?"s":"ve"} no sheet yet, so ${t.missing===1?"it isn't":"they aren't"} counted. Use Enter sheet on the student's card.` : "");
+  return `<span class="num" style="font-weight:700" title="${esc(tip)}">${t.scaled}${t.missing? `<span style="color:var(--warn)">*</span>` : ""}</span>`;
 }
 function stationOf(sid){
   for(const [iid, st] of Object.entries(live.stations||{})) if(st && st.studentId===sid) return iid;
@@ -1221,8 +1247,8 @@ function renderGrid(){
     return sname(a.s).localeCompare(sname(b.s));
   });
   const warnRandom = cfg.chosen.length!==RANDOM_COUNT ? `<p class="warnline">Pick ${RANDOM_COUNT} random skills in Setup. ${cfg.chosen.length} chosen so far.</p>`:"";
-  wrap.innerHTML = warnRandom + `<table class="grid"><thead><tr><th title="Uncheck when a student isn't here">Here</th><th class="l">Student</th><th class="l">Status</th><th>Left</th><th title="Tests taken so far (all attempts)">Tests</th><th class="l">Last test</th>${sk.map(k=>`<th title="${esc(k.name)}">${esc(k.short)}</th>`).join("")}</tr></thead>
-    <tbody>${rows.map(({s,x,t,last})=>`<tr data-student="${s.id}" class="${s.withdrawn?"wd":""} ${s.away&&!x.at?"away":""}"><td><input type="checkbox" data-act="here" data-id="${s.id}" aria-label="${esc(sname(s))} is here" ${s.away?"":"checked"} ${s.withdrawn||x.at||x.asst?"disabled":""}></td><td class="l sname">${esc(sname(s))}${s.homeClass && s.homeClass!==cls?` <span class="chip" style="color:var(--warn);border-color:var(--warn)" title="Visiting from ${esc(className(s.homeClass))}">from ${esc(className(s.homeClass)||"other lab")}</span>`:""}</td><td class="l">${statusChip(s,x)}</td><td class="num">${x.left}</td><td>${behind.has(s.id)?`<span class="cell c-wait" title="2 or more tests behind the class">${t}</span>`:`<span class="num">${t}</span>`}</td><td class="l why" style="white-space:nowrap">${x.at?"testing now":x.left?esc(sinceText(last)):"—"}</td>${sk.map(k=>`<td>${cellHtml(s,k)}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+  wrap.innerHTML = warnRandom + `<table class="grid"><thead><tr><th title="Uncheck when a student isn't here">Here</th><th class="l">Student</th><th class="l">Status</th><th>Left</th><th title="Tests taken so far (all attempts)">Tests</th><th class="l">Last test</th>${sk.map(k=>`<th title="${esc(k.name)}">${esc(k.short)}</th>`).join("")}<th title="Total score scaled to ${TOTAL_SCALE} points, after retest penalties. * = a passed skill has no sheet yet.">Total /${TOTAL_SCALE}</th></tr></thead>
+    <tbody>${rows.map(({s,x,t,last})=>`<tr data-student="${s.id}" class="${s.withdrawn?"wd":""} ${s.away&&!x.at?"away":""}"><td><input type="checkbox" data-act="here" data-id="${s.id}" aria-label="${esc(sname(s))} is here" ${s.away?"":"checked"} ${s.withdrawn||x.at||x.asst?"disabled":""}></td><td class="l sname">${esc(sname(s))}${s.homeClass && s.homeClass!==cls?` <span class="chip" style="color:var(--warn);border-color:var(--warn)" title="Visiting from ${esc(className(s.homeClass))}">from ${esc(className(s.homeClass)||"other lab")}</span>`:""}</td><td class="l">${statusChip(s,x)}</td><td class="num">${x.left}</td><td>${behind.has(s.id)?`<span class="cell c-wait" title="2 or more tests behind the class">${t}</span>`:`<span class="num">${t}</span>`}</td><td class="l why" style="white-space:nowrap">${x.at?"testing now":x.left?esc(sinceText(last)):"—"}</td>${sk.map(k=>`<td>${cellHtml(s,k)}</td>`).join("")}<td>${totalCell(s.id)}</td></tr>`).join("")}</tbody></table>`
     + (rows.length? "" : `<p class="why">No students match “${esc(ui.search)}”.</p>`);
 }
 
@@ -1824,10 +1850,11 @@ function renderResults(){
 function tsv(rows){ return rows.map(r=>r.map(c=>String(c==null?"":c).replace(/[\t\n]/g," ")).join("\t")).join("\n"); }
 function rosterTable(){
   const sk = activeSkills();
-  const rows = [["Last","First","MI","Status",...sk.map(k=>k.name)]];
+  const rows = [["Last","First","MI","Status",...sk.map(k=>k.name),"Raw points","Score /"+TOTAL_SCALE,"Passed skills without a sheet"]];
   for(const s of cfg.students){
-    const x = studentSummary(s);
-    rows.push([s.last, s.first, s.mi||"", x.status, ...sk.map(k=>{ const r=rec(s.id,k.id); return r.passed? `Pass (attempt ${r.n})` : r.locked? "Fail (3 attempts)" : r.n? `Fail x${r.fails}, retest pending` : ""; })]);
+    const x = studentSummary(s), t = totalScore(s.id);
+    rows.push([s.last, s.first, s.mi||"", x.status, ...sk.map(k=>{ const r=rec(s.id,k.id), p=passScore(s.id,k.id); return r.passed? `Pass (attempt ${r.n})${p.score!=null? " "+p.score+" pts" : ""}` : r.locked? "Fail (3 attempts)" : r.n? `Fail x${r.fails}, retest pending` : ""; }),
+      t.passed? `${t.raw}/${t.max}` : "", t.passed? t.scaled : "", t.missing || ""]);
   }
   return tsv(rows);
 }
@@ -3209,7 +3236,7 @@ function startData(){
 boot();
 
 /* ---------- "new version available" check (GitHub Pages caches pages for a few minutes) ---------- */
-const BUILD = "20261201233545";
+const BUILD = "20261202203935";
 function checkVersion(){
   if(window.__testDb) return;
   fetch("version.json?t=" + Date.now(), {cache: "no-store"}).then(r=>r.ok? r.json() : null).then(v=>{
